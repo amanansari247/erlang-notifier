@@ -17,6 +17,7 @@ The Web Console (`web/`) is a companion frontend for the `erlang-notifier` Erlan
 | Tailwind CSS (`@tailwindcss/vite`) | `^4.3.5` | Utility-first styling |
 | Lucide React | `^1.91.0` | Iconography |
 | ESLint | `^10.15.0` | Linting (`@eslint/js`, `react-hooks`, `react-refresh`) |
+| Vitest | `vitest` | Unit testing (`npm test`) |
 
 ## 3. Navigation and Features
 
@@ -31,7 +32,7 @@ The console uses a shared responsive layout (`ConsoleLayout`) with live backend 
   - Lists the five interactive API testers and opens each in its own route:
     1. **`GET /health`** (`/api-explorer/health`): Check gateway liveness and component status.
     2. **`GET /metrics`** (`/api-explorer/metrics`): Fetch raw Prometheus text-exposition metrics.
-    3. **`POST /v1/events`** (`/api-explorer/events`): Build and send `notification` (`title`, `body`), `data`, or `voip` (`caller_name`, `call_id`) events. Supports direct `tokens` targeting (no prior registration required) or `user_id` / `user_ids` targeting (requires `TOKEN_STORE=postgres` and prior registration via `POST /v1/tokens`), `exclude_device_ids`, `priority`, `ttl`, `collapse_key`, custom `data` key/value pairs, and `?sync=true` to inspect per-device delivery results.
+    3. **`POST /v1/events`** (`/api-explorer/events`): Build and send `notification` (at least `title` or `body` required), `data`, or `voip` (`caller_name`, `call_id`) events. Supports direct `tokens` targeting (no prior registration required) or `user_id` / `user_ids` targeting (requires `TOKEN_STORE=postgres` and prior registration via `POST /v1/tokens`), `exclude_device_ids`, `priority`, `ttl`, `collapse_key`, custom `data` key/value pairs, and `?sync=true` to inspect per-device delivery results.
     4. **`POST /v1/tokens`** (`/api-explorer/tokens/register`): Register or refresh a device token (`user_id`, `token`, `platform`, `provider`, plus optional `device_id`, `app_version`, `voip_token`).
     5. **`DELETE /v1/tokens`** (`/api-explorer/tokens/unregister`): Unregister a device token (`user_id`, `token`).
 
@@ -103,16 +104,16 @@ npm install
 npm run dev
 ```
 
-## 7. Backend Connection (Vite Proxy and `VITE_API_BASE_URL`)
+## 7. Backend Connection (Dev Proxy and `VITE_API_BASE_URL`)
 
-- `web/src/constants/api.js` sets `DEFAULT_API_BASE_URL` to `import.meta.env.VITE_API_BASE_URL || ''`, so requests default to same-origin.
-- In development, `web/vite.config.js` proxies `/v1`, `/health`, `/metrics`, and `/api-docs` (`changeOrigin: true`) to `VITE_API_BASE_URL` or **`http://localhost:8081`** by default.
-- Because the Erlang backend defaults `HTTP_PORT` to `8080`, either start the backend with `HTTP_PORT=8081` or set `VITE_API_BASE_URL=http://localhost:8080` (in `web/.env` or your environment) before running `npm run dev`.
+- **Development proxy (`DEV_PROXY_TARGET`)**: `web/vite.config.js` proxies `/v1`, `/health`, `/metrics`, and `/api-docs` (`changeOrigin: true`) to `DEV_PROXY_TARGET` or **`http://localhost:8081`** by default. Because `DEV_PROXY_TARGET` is server-side only (no `VITE_` prefix), browser requests stay same-origin and avoid CORS issues. Because the Erlang backend defaults `HTTP_PORT` to `8080`, either start the backend with `HTTP_PORT=8081` or set `DEV_PROXY_TARGET=http://localhost:8080` (in `web/.env` or your environment) before running `npm run dev`.
+- **Production API base URL (`VITE_API_BASE_URL`)**: `web/src/constants/api.js` sets `DEFAULT_API_BASE_URL` to `import.meta.env.VITE_API_BASE_URL || ''`. Leave it unset for same-origin hosting behind a reverse proxy, or set it at build time only when the frontend is served from a different origin (with CORS handled by a proxy).
+- **Runtime Settings UI**: Click **Settings** (or **API Key Set**) in the console header to configure the API key, API base URL, request timeout (`1000`–`120000` ms), and 30-second health-check auto-refresh.
 
 ## 8. Authentication
 
 - When `API_KEY` is configured on the backend, `/v1/*` routes require `Authorization: Bearer <API_KEY>` (`/health` and `/metrics` are unauthenticated).
-- `web/src/services/api/client.js` automatically sends `Authorization: Bearer <token>` if an API key is stored in `sessionStorage` (`erlang_notifier_api_key_session`). When `API_KEY` is empty on the backend, no key is needed.
+- Configure the API key in the console header's **Settings** modal. It is stored only in `sessionStorage` (`erlang_notifier_api_key_session`) and sent as `Authorization: Bearer <token>` by `web/src/services/api/client.js`. When `API_KEY` is empty on the backend, no key is needed.
 
 ## 9. Build and Validation
 
@@ -120,6 +121,7 @@ From `web/`:
 
 ```bash
 npm run lint      # Run ESLint
+npm test          # Run Vitest unit tests
 npm run build     # Build production bundle into web/dist/
 npm run preview   # Preview the production bundle locally
 ```

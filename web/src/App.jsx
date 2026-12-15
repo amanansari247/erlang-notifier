@@ -38,11 +38,11 @@ export default function App() {
           <Route element={<ConsoleLayout />}>
             <Route path="/" element={<DashboardPage />} />
             <Route path="/api-explorer" element={<ApiExplorerPage />} />
-            <Route path="/api-explorer/health" element={<ApiEndpointTesterPage endpointId="GET /health" />} />
-            <Route path="/api-explorer/metrics" element={<ApiEndpointTesterPage endpointId="GET /metrics" />} />
-            <Route path="/api-explorer/events" element={<ApiEndpointTesterPage endpointId="POST /v1/events" />} />
-            <Route path="/api-explorer/tokens/register" element={<ApiEndpointTesterPage endpointId="POST /v1/tokens" />} />
-            <Route path="/api-explorer/tokens/unregister" element={<ApiEndpointTesterPage endpointId="DELETE /v1/tokens" />} />
+            <Route path="/api-explorer/health" element={<ApiEndpointTesterPage key="GET /health" endpointId="GET /health" />} />
+            <Route path="/api-explorer/metrics" element={<ApiEndpointTesterPage key="GET /metrics" endpointId="GET /metrics" />} />
+            <Route path="/api-explorer/events" element={<ApiEndpointTesterPage key="POST /v1/events" endpointId="POST /v1/events" />} />
+            <Route path="/api-explorer/tokens/register" element={<ApiEndpointTesterPage key="POST /v1/tokens" endpointId="POST /v1/tokens" />} />
+            <Route path="/api-explorer/tokens/unregister" element={<ApiEndpointTesterPage key="DELETE /v1/tokens" endpointId="DELETE /v1/tokens" />} />
             <Route path="*" element={<NotFoundPage />} />
           </Route>
         </Routes>

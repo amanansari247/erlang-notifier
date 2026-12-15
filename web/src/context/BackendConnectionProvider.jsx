@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { DEFAULT_API_BASE_URL, STORAGE_KEYS } from '../constants/api'
-import { apiRequest, createApiClient, isCrossOriginUrl, normalizeBaseUrl } from '../services/api/client'
+import { apiRequest, createApiClient, normalizeBaseUrl } from '../services/api/client'
 import { BackendConnectionContext } from './BackendConnectionContext'
 
 function readStoredString(key, fallback) {
@@ -42,18 +42,9 @@ function readSessionApiKey() {
 }
 
 export function BackendConnectionProvider({ children }) {
-  const [baseUrl, setBaseUrlState] = useState(() => {
-    const stored = normalizeBaseUrl(readStoredString(STORAGE_KEYS.API_BASE_URL, DEFAULT_API_BASE_URL))
-    if (!DEFAULT_API_BASE_URL && isCrossOriginUrl(stored)) {
-      try {
-        localStorage.removeItem(STORAGE_KEYS.API_BASE_URL)
-      } catch {
-        // ignore storage errors
-      }
-      return ''
-    }
-    return stored
-  })
+  const [baseUrl, setBaseUrlState] = useState(() =>
+    normalizeBaseUrl(readStoredString(STORAGE_KEYS.API_BASE_URL, DEFAULT_API_BASE_URL))
+  )
   const [apiKey, setApiKeyState] = useState(() => readSessionApiKey())
   const [requestTimeoutMs, setRequestTimeoutMsState] = useState(() =>
     readStoredNumber(STORAGE_KEYS.REQUEST_TIMEOUT_MS, 15000)
@@ -67,6 +58,8 @@ export function BackendConnectionProvider({ children }) {
   const [healthError, setHealthError] = useState(null)
   const [lastCheckedAt, setLastCheckedAt] = useState(null)
   const [healthLatencyMs, setHealthLatencyMs] = useState(null)
+  const healthSeqRef = useRef(0)
+  const healthAbortRef = useRef(null)
 
   const api = useMemo(
     () => createApiClient(() => ({ baseUrl, apiKey, timeoutMs: requestTimeoutMs })),
@@ -133,6 +126,11 @@ export function BackendConnectionProvider({ children }) {
 
   const refreshHealth = useCallback(
     async (override) => {
+      const seq = ++healthSeqRef.current
+      healthAbortRef.current?.abort()
+      const controller = new AbortController()
+      healthAbortRef.current = controller
+
       setHealthStatus((prev) => (prev === 'connected' ? 'connected' : 'checking'))
       try {
         const res = override
@@ -141,8 +139,12 @@ export function BackendConnectionProvider({ children }) {
               method: 'GET',
               path: '/health',
               timeoutMs: override.timeoutMs ?? requestTimeoutMs,
+              signal: controller.signal,
             })
-          : await api.getHealth()
+          : await api.getHealth({ signal: controller.signal })
+        if (seq !== healthSeqRef.current) {
+          return { ok: false, stale: true }
+        }
         setHealth(res.data)
         setHealthStatus('connected')
         setHealthError(null)
@@ -150,6 +152,9 @@ export function BackendConnectionProvider({ children }) {
         setLastCheckedAt(new Date())
         return { ok: true, data: res.data, durationMs: res.durationMs }
       } catch (err) {
+        if (seq !== healthSeqRef.current || err.code === 'aborted') {
+          return { ok: false, stale: true, error: err }
+        }
         setHealthStatus('disconnected')
         setHealthError(err.message || 'Backend unreachable')
         setHealthLatencyMs(err.durationMs ?? null)
@@ -162,28 +167,15 @@ export function BackendConnectionProvider({ children }) {
 
   useEffect(() => {
     let active = true
-    async function checkHealth() {
-      try {
-        const res = await api.getHealth()
-        if (!active) return
-        setHealth(res.data)
-        setHealthStatus('connected')
-        setHealthError(null)
-        setHealthLatencyMs(res.durationMs)
-        setLastCheckedAt(new Date())
-      } catch (err) {
-        if (!active) return
-        setHealthStatus('disconnected')
-        setHealthError(err.message || 'Backend unreachable')
-        setHealthLatencyMs(err.durationMs ?? null)
-        setLastCheckedAt(new Date())
-      }
-    }
-    checkHealth()
+    Promise.resolve().then(() => {
+      if (active) refreshHealth()
+    })
     return () => {
       active = false
+      healthSeqRef.current += 1
+      healthAbortRef.current?.abort()
     }
-  }, [api, baseUrl])
+  }, [refreshHealth])
 
   useEffect(() => {
     if (!autoRefreshHealth) return undefined

@@ -3,15 +3,18 @@ import { NavLink, Outlet, Link, useLocation } from 'react-router-dom'
 import {
   Bell,
   Code2,
+  KeyRound,
   LayoutDashboard,
   Menu,
   PanelLeftClose,
   PanelLeftOpen,
   RefreshCw,
+  Settings,
   X,
 } from 'lucide-react'
 import { useBackendConnection } from '../hooks/useBackendConnection'
 import { Badge } from '../components/ui/Badge'
+import { ConnectionSettingsModal } from '../components/ConnectionSettingsModal'
 
 const NAV_GROUPS = [
   {
@@ -72,8 +75,9 @@ function getStatusMeta(healthStatus) {
 export function ConsoleLayout() {
   const [collapsed, setCollapsed] = useState(false)
   const [mobileOpen, setMobileOpen] = useState(false)
+  const [settingsOpen, setSettingsOpen] = useState(false)
   const location = useLocation()
-  const { healthStatus, healthLatencyMs, baseUrl, refreshHealth } = useBackendConnection()
+  const { healthStatus, healthLatencyMs, baseUrl, apiKey, refreshHealth } = useBackendConnection()
 
   const currentNav = ALL_NAV_ITEMS.find((item) =>
     item.end ? location.pathname === item.to : location.pathname.startsWith(item.to)
@@ -300,12 +304,26 @@ export function ConsoleLayout() {
               title="Backend API base URL"
             >
               <span className="text-slate-400">API:</span>
-              <span className="max-w-[200px] truncate">{baseUrl || 'proxy → :8081'}</span>
+              <span className="max-w-[200px] truncate">{baseUrl || 'same-origin (proxy)'}</span>
             </div>
             <StatusBadge healthStatus={healthStatus} healthLatencyMs={healthLatencyMs} />
             <button
               type="button"
-              onClick={refreshHealth}
+              onClick={() => setSettingsOpen(true)}
+              title="Backend connection settings (API key, base URL, timeout)"
+              aria-label="Backend connection settings"
+              className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                apiKey
+                  ? 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
+                  : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+              }`}
+            >
+              {apiKey ? <KeyRound className="h-3.5 w-3.5" /> : <Settings className="h-3.5 w-3.5" />}
+              <span className="hidden md:inline">{apiKey ? 'API Key Set' : 'Settings'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => refreshHealth()}
               title="Refresh backend health"
               aria-label="Refresh backend health"
               className="cursor-pointer rounded-lg border border-slate-200 p-1.5 text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-800"
@@ -319,6 +337,7 @@ export function ConsoleLayout() {
           <Outlet />
         </main>
       </div>
+      {settingsOpen ? <ConnectionSettingsModal open onClose={() => setSettingsOpen(false)} /> : null}
     </div>
   )
 }

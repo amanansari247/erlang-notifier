@@ -5,7 +5,7 @@ import { defineConfig, loadEnv } from 'vite'
 // https://vite.dev/config/
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '')
-  const backendTarget = env.VITE_API_BASE_URL || 'http://localhost:8081'
+  const backendTarget = env.DEV_PROXY_TARGET || 'http://localhost:8081'
 
   return {
     plugins: [react(), tailwindcss()],

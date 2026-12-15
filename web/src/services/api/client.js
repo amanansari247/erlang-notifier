@@ -27,7 +27,7 @@ export function isCrossOriginUrl(url) {
   }
 }
 
-function buildUrl(baseUrl, path, query) {
+export function buildUrl(baseUrl, path, query) {
   const cleanBase = normalizeBaseUrl(baseUrl)
   const cleanPath = path.startsWith('/') ? path : `/${path}`
   const params = new URLSearchParams()
@@ -52,10 +52,23 @@ export async function apiRequest({
   body,
   timeoutMs = 15000,
   responseType = 'json',
+  signal: externalSignal,
 }) {
   const url = buildUrl(baseUrl, path, query)
   const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), timeoutMs)
+  let timedOut = false
+  const timer = setTimeout(() => {
+    timedOut = true
+    controller.abort()
+  }, timeoutMs)
+  const onExternalAbort = () => controller.abort()
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      controller.abort()
+    } else {
+      externalSignal.addEventListener('abort', onExternalAbort, { once: true })
+    }
+  }
   const headers = {}
 
   if (body !== undefined) {
@@ -125,8 +138,8 @@ export async function apiRequest({
     if (err.name === 'AbortError') {
       throw new ApiError({
         status: 0,
-        code: 'timeout',
-        message: `Request timed out after ${timeoutMs} ms`,
+        code: timedOut ? 'timeout' : 'aborted',
+        message: timedOut ? `Request timed out after ${timeoutMs} ms` : 'Request was cancelled',
         durationMs,
       })
     }
@@ -149,6 +162,9 @@ export async function apiRequest({
     })
   } finally {
     clearTimeout(timer)
+    if (externalSignal) {
+      externalSignal.removeEventListener('abort', onExternalAbort)
+    }
   }
 }
 
@@ -156,9 +172,9 @@ export function createApiClient(getConfig) {
   const cfg = () => getConfig()
 
   return {
-    getHealth() {
+    getHealth(options = {}) {
       const { baseUrl, timeoutMs } = cfg()
-      return apiRequest({ baseUrl, method: 'GET', path: '/health', timeoutMs })
+      return apiRequest({ baseUrl, method: 'GET', path: '/health', timeoutMs, signal: options.signal })
     },
 
     getMetrics() {

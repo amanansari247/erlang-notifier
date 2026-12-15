@@ -6,6 +6,7 @@ import { Button } from '../../components/ui/Button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../../components/ui/Card'
 import { Input, Label, Select } from '../../components/ui/Field'
 import { HighlightedCode } from './JsonHighlight'
+import { validateEventForm } from './validateEventForm'
 
 const NOTIFICATION_TYPES = [
   { id: 'data', label: 'Silent Data' },
@@ -214,20 +215,7 @@ export function EventsBuilderForm({ executing, onExecute }) {
   }, [type, eventId, userIdsText, title, body, callerName, callId, dataRows, recipients, priority, ttl, collapseKey, excludeDeviceIdsText])
 
   function validate() {
-    if (idError) return idError
-    if (ttlError) return ttlError
-    const hasUsers = Boolean(payload.user_id || payload.user_ids?.length)
-    const hasTokens = Boolean(payload.tokens?.length)
-    if (!hasUsers && !hasTokens) {
-      return 'Provide at least one device token or user_id/user_ids.'
-    }
-    if (type === 'notification' && (!payload.notification?.title || !payload.notification?.body)) {
-      return 'Visible notifications require both a notification title and body.'
-    }
-    if (type !== 'voip' && payload.tokens?.some((t) => t.provider === 'apns_voip')) {
-      return 'apns_voip provider is only supported for Incoming Call (VoIP) events.'
-    }
-    return null
+    return validateEventForm({ type, payload, idError, ttlError })
   }
 
   async function handleSubmit(e) {
@@ -340,7 +328,7 @@ export function EventsBuilderForm({ executing, onExecute }) {
               <div className="text-xs font-semibold text-slate-700">Notification Content</div>
               <div className="grid gap-4 sm:grid-cols-2">
                 <div>
-                  <Label htmlFor="notif-title" required>Notification Title</Label>
+                  <Label htmlFor="notif-title" hint="Title or body required">Notification Title</Label>
                   <Input
                     id="notif-title"
                     placeholder="Hello"
@@ -349,7 +337,7 @@ export function EventsBuilderForm({ executing, onExecute }) {
                   />
                 </div>
                 <div>
-                  <Label htmlFor="notif-body" required>Notification Body</Label>
+                  <Label htmlFor="notif-body" hint="Title or body required">Notification Body</Label>
                   <Input
                     id="notif-body"
                     placeholder="You have a new message"

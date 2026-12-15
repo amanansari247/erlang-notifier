@@ -312,11 +312,11 @@ npm install
 npm run dev
 ```
 
-### Backend Connection (Vite Proxy and `VITE_API_BASE_URL`)
+### Backend Connection (Dev Proxy and `VITE_API_BASE_URL`)
 
-- By default, `web/src/constants/api.js` sets `DEFAULT_API_BASE_URL` to `import.meta.env.VITE_API_BASE_URL || ''`, so the browser sends same-origin requests.
-- In development, `web/vite.config.js` proxies `/v1`, `/health`, `/metrics`, and `/api-docs` to `VITE_API_BASE_URL` or **`http://localhost:8081`** by default (`changeOrigin: true`).
-- Because the Erlang backend defaults `HTTP_PORT` to `8080`, either run the backend with `HTTP_PORT=8081` or set `VITE_API_BASE_URL=http://localhost:8080` (for example in `web/.env` or your shell) before starting Vite.
+- **Development proxy (`DEV_PROXY_TARGET`)**: `web/vite.config.js` proxies `/v1`, `/health`, `/metrics`, and `/api-docs` to `DEV_PROXY_TARGET` or **`http://localhost:8081`** by default (`changeOrigin: true`). Because `DEV_PROXY_TARGET` is not prefixed with `VITE_`, browser requests remain same-origin and avoid CORS errors. Because the Erlang backend defaults `HTTP_PORT` to `8080`, either run the backend with `HTTP_PORT=8081` or set `DEV_PROXY_TARGET=http://localhost:8080` (for example in `web/.env` or your shell) before starting Vite.
+- **Production API base URL (`VITE_API_BASE_URL`)**: `web/src/constants/api.js` reads `VITE_API_BASE_URL` (default `''` for same-origin). Only set `VITE_API_BASE_URL` when serving the built frontend from a different origin than the backend.
+- **Runtime Settings**: Use the **Settings** modal in the console header to configure the API key, API base URL, request timeout, and health-check auto-refresh.
 
 ### Navigation
 
@@ -338,13 +338,13 @@ The API Explorer provides testers for these five endpoints:
 ### Authentication
 
 - When `API_KEY` is set on the backend, `/v1/*` endpoints require `Authorization: Bearer <API_KEY>` (`/health` and `/metrics` are unauthenticated).
-- In the Web Console, `web/src/services/api/client.js` attaches `Authorization: Bearer <token>` whenever an API key is present in `sessionStorage` (`erlang_notifier_api_key_session`). If `API_KEY` is empty on the backend, requests succeed without a key.
+- In the Web Console, configure the API key via the **Settings** modal in the header; it is stored in `sessionStorage` (`erlang_notifier_api_key_session`) and attached as `Authorization: Bearer <token>` by `web/src/services/api/client.js`. If `API_KEY` is empty on the backend, requests succeed without a key.
 
 ### Event Testing
 
 In `POST /v1/events`, the builder supports:
 
-- **Event types**: `notification` (visible alert; requires `title` and `body` in the form), `data` (silent data-only message), and `voip` (incoming call via APNs PushKit and high-priority FCM data, with `caller_name` and `call_id` mapped into `data`).
+- **Event types**: `notification` (visible alert; requires at least `title` or `body`), `data` (silent data-only message), and `voip` (incoming call via APNs PushKit and high-priority FCM data, with `caller_name` and `call_id` mapped into `data`).
 - **Direct token targeting (`tokens`)**: Supply one or more `{token, provider, platform}` entries directly in the request. Prior registration is **not** required.
 - **User-based targeting (`user_id` / `user_ids`)**: Target all registered devices for one or more users (with optional `exclude_device_ids`). Requires `TOKEN_STORE=postgres` and prior device registration via `POST /v1/tokens`.
 
@@ -359,6 +359,7 @@ From `web/`:
 
 ```bash
 npm run lint      # Run ESLint
+npm test          # Run Vitest unit tests
 npm run build     # Build production bundle into web/dist/
 npm run preview   # Preview the production bundle locally
 ```
