@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
-import { Eye, EyeOff, KeyRound, RotateCcw, X } from 'lucide-react'
+import { AlertTriangle, Eye, EyeOff, KeyRound, RotateCcw, X } from 'lucide-react'
 import { useBackendConnection } from '../hooks/useBackendConnection'
-import { normalizeBaseUrl } from '../services/api/client'
+import { isCrossOriginUrl, normalizeBaseUrl } from '../services/api/client'
 import { Button } from './ui/Button'
 import { Input, Label } from './ui/Field'
 
@@ -35,6 +35,8 @@ export function ConnectionSettingsModal({ open, onClose }) {
   }, [open, onClose])
 
   if (!open) return null
+
+  const isCrossOriginDraft = isCrossOriginUrl(normalizeBaseUrl(draftBaseUrl))
 
   function handleSave(e) {
     e.preventDefault()
@@ -131,11 +133,27 @@ export function ConnectionSettingsModal({ open, onClose }) {
             <Input
               id="conn-base-url"
               type="url"
-              placeholder="http://localhost:8080 or leave empty for proxy"
+              placeholder="Leave empty to use the development proxy (localhost:8081)"
               value={draftBaseUrl}
               onChange={(e) => setDraftBaseUrl(e.target.value)}
               className="font-mono text-xs"
             />
+            <p className="mt-1 text-[11px] text-slate-500">
+              Leave empty to use the Vite development proxy (same-origin <code className="font-mono">/v1</code>,{' '}
+              <code className="font-mono">/health</code>, <code className="font-mono">/metrics</code>).
+            </p>
+            {isCrossOriginDraft ? (
+              <div
+                role="alert"
+                className="mt-2 flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900"
+              >
+                <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600" />
+                <span>
+                  Cross-origin URL detected: the backend must allow CORS for this origin, otherwise browser requests
+                  will fail. Leave this field empty to use the Vite development proxy instead.
+                </span>
+              </div>
+            ) : null}
           </div>
 
           <div className="grid gap-4 sm:grid-cols-2">

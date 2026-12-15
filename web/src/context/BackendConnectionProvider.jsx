@@ -1,57 +1,20 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { DEFAULT_API_BASE_URL, STORAGE_KEYS } from '../constants/api'
 import { apiRequest, createApiClient, normalizeBaseUrl } from '../services/api/client'
 import { BackendConnectionContext } from './BackendConnectionContext'
-
-function readStoredString(key, fallback) {
-  try {
-    const value = localStorage.getItem(key)
-    return value !== null ? value : fallback
-  } catch {
-    return fallback
-  }
-}
-
-function readStoredNumber(key, fallback) {
-  try {
-    const raw = localStorage.getItem(key)
-    if (raw === null) return fallback
-    const parsed = Number(raw)
-    return Number.isFinite(parsed) && parsed >= 1000 ? parsed : fallback
-  } catch {
-    return fallback
-  }
-}
-
-function readStoredBool(key, fallback) {
-  try {
-    const raw = localStorage.getItem(key)
-    if (raw === null) return fallback
-    return raw === 'true'
-  } catch {
-    return fallback
-  }
-}
-
-function readSessionApiKey() {
-  try {
-    return sessionStorage.getItem(STORAGE_KEYS.API_KEY_SESSION) || ''
-  } catch {
-    return ''
-  }
-}
+import {
+  loadConnectionConfig,
+  resetConnectionStorage,
+  saveApiKey,
+  saveAutoRefreshHealth,
+  saveBaseUrl,
+  saveRequestTimeoutMs,
+} from './connectionStorage'
 
 export function BackendConnectionProvider({ children }) {
-  const [baseUrl, setBaseUrlState] = useState(() =>
-    normalizeBaseUrl(readStoredString(STORAGE_KEYS.API_BASE_URL, DEFAULT_API_BASE_URL))
-  )
-  const [apiKey, setApiKeyState] = useState(() => readSessionApiKey())
-  const [requestTimeoutMs, setRequestTimeoutMsState] = useState(() =>
-    readStoredNumber(STORAGE_KEYS.REQUEST_TIMEOUT_MS, 15000)
-  )
-  const [autoRefreshHealth, setAutoRefreshHealthState] = useState(() =>
-    readStoredBool(STORAGE_KEYS.AUTO_REFRESH_HEALTH, true)
-  )
+  const [baseUrl, setBaseUrlState] = useState(() => loadConnectionConfig().baseUrl)
+  const [apiKey, setApiKeyState] = useState(() => loadConnectionConfig().apiKey)
+  const [requestTimeoutMs, setRequestTimeoutMsState] = useState(() => loadConnectionConfig().requestTimeoutMs)
+  const [autoRefreshHealth, setAutoRefreshHealthState] = useState(() => loadConnectionConfig().autoRefreshHealth)
 
   const [health, setHealth] = useState(null)
   const [healthStatus, setHealthStatus] = useState('checking')
@@ -67,61 +30,27 @@ export function BackendConnectionProvider({ children }) {
   )
 
   const setBaseUrl = useCallback((value) => {
-    const normalized = normalizeBaseUrl(value)
-    setBaseUrlState(normalized)
-    try {
-      localStorage.setItem(STORAGE_KEYS.API_BASE_URL, normalized)
-    } catch {
-      // ignore storage quota errors
-    }
+    setBaseUrlState(saveBaseUrl(value))
   }, [])
 
   const setApiKey = useCallback((value) => {
-    setApiKeyState(value)
-    try {
-      if (value) {
-        sessionStorage.setItem(STORAGE_KEYS.API_KEY_SESSION, value)
-      } else {
-        sessionStorage.removeItem(STORAGE_KEYS.API_KEY_SESSION)
-      }
-    } catch {
-      // ignore storage errors
-    }
+    setApiKeyState(saveApiKey(value))
   }, [])
 
   const setRequestTimeoutMs = useCallback((value) => {
-    const num = Math.max(1000, Math.min(120000, Number(value) || 15000))
-    setRequestTimeoutMsState(num)
-    try {
-      localStorage.setItem(STORAGE_KEYS.REQUEST_TIMEOUT_MS, String(num))
-    } catch {
-      // ignore
-    }
+    setRequestTimeoutMsState(saveRequestTimeoutMs(value))
   }, [])
 
   const setAutoRefreshHealth = useCallback((value) => {
-    const bool = Boolean(value)
-    setAutoRefreshHealthState(bool)
-    try {
-      localStorage.setItem(STORAGE_KEYS.AUTO_REFRESH_HEALTH, String(bool))
-    } catch {
-      // ignore
-    }
+    setAutoRefreshHealthState(saveAutoRefreshHealth(value))
   }, [])
 
   const resetConfig = useCallback(() => {
-    setBaseUrlState(DEFAULT_API_BASE_URL)
-    setApiKeyState('')
-    setRequestTimeoutMsState(15000)
-    setAutoRefreshHealthState(true)
-    try {
-      localStorage.removeItem(STORAGE_KEYS.API_BASE_URL)
-      localStorage.removeItem(STORAGE_KEYS.REQUEST_TIMEOUT_MS)
-      localStorage.removeItem(STORAGE_KEYS.AUTO_REFRESH_HEALTH)
-      sessionStorage.removeItem(STORAGE_KEYS.API_KEY_SESSION)
-    } catch {
-      // ignore storage errors
-    }
+    const defaults = resetConnectionStorage()
+    setBaseUrlState(defaults.baseUrl)
+    setApiKeyState(defaults.apiKey)
+    setRequestTimeoutMsState(defaults.requestTimeoutMs)
+    setAutoRefreshHealthState(defaults.autoRefreshHealth)
   }, [])
 
   const refreshHealth = useCallback(
@@ -155,6 +84,7 @@ export function BackendConnectionProvider({ children }) {
         if (seq !== healthSeqRef.current || err.code === 'aborted') {
           return { ok: false, stale: true, error: err }
         }
+        setHealth(null)
         setHealthStatus('disconnected')
         setHealthError(err.message || 'Backend unreachable')
         setHealthLatencyMs(err.durationMs ?? null)
