@@ -295,6 +295,75 @@ several replicas can start at the same time.
   `notifier_events_total{event,level}`, which counts every structured log
   event.
 
+## Web Console
+
+A React + Vite Web Console lives in [`web/`](web/) for inspecting gateway health and Prometheus metrics, testing push events, and registering or deleting device tokens against the REST API.
+
+### Prerequisites
+
+- **Backend**: Erlang/OTP 28+ and `rebar3` (or Docker Compose); PostgreSQL (`TOKEN_STORE=postgres`) if using token registration or user-based targeting.
+- **Frontend**: Node.js and `npm`.
+
+### Setup and Startup
+
+```bash
+cd web
+npm install
+npm run dev
+```
+
+### Backend Connection (Dev Proxy and `VITE_API_BASE_URL`)
+
+- **Development proxy (`DEV_PROXY_TARGET`)**: `web/vite.config.js` proxies `/v1`, `/health`, `/metrics`, and `/api-docs` to `DEV_PROXY_TARGET` or **`http://localhost:8081`** by default (`changeOrigin: true`). Because `DEV_PROXY_TARGET` is not prefixed with `VITE_`, browser requests remain same-origin and avoid CORS errors. Because the Erlang backend defaults `HTTP_PORT` to `8080`, either run the backend with `HTTP_PORT=8081` or set `DEV_PROXY_TARGET=http://localhost:8080` (for example in `web/.env` or your shell) before starting Vite.
+- **Production API base URL (`VITE_API_BASE_URL`)**: `web/src/constants/api.js` reads `VITE_API_BASE_URL` (default `''` for same-origin). Only set `VITE_API_BASE_URL` when serving the built frontend from a different origin than the backend.
+- **Runtime Settings**: Use the **Settings** modal in the console header to configure the API key, API base URL, request timeout, and health-check auto-refresh.
+
+### Navigation
+
+The console has two top-level views:
+
+- **Dashboard (`/`)**: Shows live `GET /health` status and latency, component status badges (`fcm`, `apns_voip`, `token_store`, `amqp`), a live `GET /metrics` snapshot (`notifier_deliveries_total`, `notifier_events_total`, and metric family count), and the backend endpoint contract table.
+- **API Explorer (`/api-explorer`)**: Lists the five interactive API testers and opens a dedicated request/response console for each.
+
+### API Explorer Testers
+
+The API Explorer provides testers for these five endpoints:
+
+- **`GET /health`**: Check gateway liveness and component status.
+- **`GET /metrics`**: Fetch raw Prometheus text-exposition metrics.
+- **`POST /v1/events`**: Build and send notification, silent data, or VoIP events (with optional `?sync=true` to inspect per-device delivery results).
+- **`POST /v1/tokens`**: Register or refresh a device token in PostgreSQL.
+- **`DELETE /v1/tokens`**: Unregister a device token for a `user_id`.
+
+### Authentication
+
+- When `API_KEY` is set on the backend, `/v1/*` endpoints require `Authorization: Bearer <API_KEY>` (`/health` and `/metrics` are unauthenticated).
+- In the Web Console, configure the API key via the **Settings** modal in the header; it is stored in `sessionStorage` (`erlang_notifier_api_key_session`) and attached as `Authorization: Bearer <token>` by `web/src/services/api/client.js`. If `API_KEY` is empty on the backend, requests succeed without a key.
+
+### Event Testing
+
+In `POST /v1/events`, the builder supports:
+
+- **Event types**: `notification` (visible alert; requires at least `title` or `body`), `data` (silent data-only message), and `voip` (incoming call via APNs PushKit and high-priority FCM data, with `caller_name` and `call_id` mapped into `data`).
+- **Direct token targeting (`tokens`)**: Supply one or more `{token, provider, platform}` entries directly in the request. Prior registration is **not** required.
+- **User-based targeting (`user_id` / `user_ids`)**: Target all registered devices for one or more users (with optional `exclude_device_ids`). Requires `TOKEN_STORE=postgres` and prior device registration via `POST /v1/tokens`.
+
+### Token Registration
+
+- Use **`POST /v1/tokens`** (`user_id`, `token`, `platform`, `provider`, plus optional `device_id`, `app_version`, `voip_token`) to associate a device token with a user in PostgreSQL so `POST /v1/events` can resolve `user_id` / `user_ids`.
+- Use **`DELETE /v1/tokens`** (`user_id`, `token`) to remove a registered token.
+
+### Build and Validation
+
+From `web/`:
+
+```bash
+npm run lint      # Run ESLint
+npm test          # Run Vitest unit tests
+npm run build     # Build production bundle into web/dist/
+npm run preview   # Preview the production bundle locally
+```
+
 ## Development
 
 ```bash
