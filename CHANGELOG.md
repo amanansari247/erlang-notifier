@@ -6,6 +6,23 @@ uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-16
+
+### Added
+- Web console (`web/`): a React dashboard (health, component status, metrics) and an
+  API Explorer for `GET /health`, `GET /metrics`, `POST /v1/events` and `/v1/tokens`,
+  with a Settings dialog for the API key, base URL and timeout (#10).
+- CI job for the web console: lint, Vitest unit tests and production build (#10).
+- Tests for the `/v1/tokens` validation errors (#8).
+- Example OTP application in `examples/otp_app` that uses erlang_notifier from Hex.
+- Feature-request issue template.
+
+### Changed
+- CI runs `make check` with the integration tests (`make test-all`) and requires 80% test coverage.
+- `AMQP_HEARTBEAT` documented in `.env.example` and the README (#7).
+
+The Erlang application itself is unchanged from 0.2.1.
+
 ## [0.2.1] - 2026-12-07
 
 ### Changed

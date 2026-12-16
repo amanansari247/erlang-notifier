@@ -42,7 +42,7 @@ Add `erlang_notifier` to `deps` in `rebar.config` (OTP 28+):
 
 ```erlang
 {deps, [
-    {erlang_notifier, "0.2.1"}
+    {erlang_notifier, "0.3.0"}
 ]}.
 ```
 

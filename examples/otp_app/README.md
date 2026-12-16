@@ -1,6 +1,6 @@
 # Example OTP app
 
-Minimal Erlang/OTP application using `{erlang_notifier, "0.2.1"}` from Hex.
+Minimal Erlang/OTP application using `{erlang_notifier, "0.3.0"}` from Hex.
 
 ## Configure
 
