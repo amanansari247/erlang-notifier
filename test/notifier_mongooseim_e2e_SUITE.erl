@@ -499,7 +499,7 @@ wait_for_pg_token_deleted(UserId, TimeoutMs) ->
     wait_for_pg_token_deleted_loop(UserId, Deadline).
 
 wait_for_pg_token_deleted_loop(UserId, Deadline) ->
-    {selected, _, Rows} = rdbms:sql_query("SELECT token FROM device_tokens WHERE user_id = $1", [UserId]),
+    {selected, Rows} = rdbms:sql_query("SELECT token FROM device_tokens WHERE user_id = $1", [UserId]),
     case Rows of
         [] ->
             ok;

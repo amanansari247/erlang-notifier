@@ -222,27 +222,66 @@ authenticate_and_bind(SslSock, Domain, User, Password, Resource) ->
             Err
     end.
 
-wait_iq_result(Mod, Sock, Id, Acc) ->
-    case recv_until(Mod, Sock, <<"</iq>">>, Acc) of
-        {ok, Chunk, Rest} ->
-            HasId =
-                binary:match(Chunk, <<"id='", Id/binary, "'">>) =/= nomatch orelse
-                    binary:match(Chunk, <<"id=\"", Id/binary, "\"">>) =/= nomatch,
-            case HasId of
-                true ->
-                    IsResult =
-                        binary:match(Chunk, <<"type='result'">>) =/= nomatch orelse
-                            binary:match(Chunk, <<"type=\"result\"">>) =/= nomatch,
-                    case IsResult of
-                        true -> ok;
-                        false -> {error, {iq_error, Chunk}}
-                    end;
-                false ->
-                    wait_iq_result(Mod, Sock, Id, Rest)
+%% Wait for the IQ with the given id. An empty result is serialized by
+%% MongooseIM as a self-closing `<iq .../>` (no `</iq>`), so both forms
+%% are accepted. The receive buffer is kept between stanzas.
+wait_iq_result(Mod, Sock, Id, Buf) ->
+    case take_iq(Buf, Id, 0) of
+        {ok, Open, Iq} ->
+            case iq_is_result(Open) of
+                true -> ok;
+                false -> {error, {iq_error, Iq}}
             end;
-        {error, _} = Err ->
-            Err
+        more ->
+            case Mod:recv(Sock, 0, ?TIMEOUT_MS) of
+                {ok, Data} ->
+                    wait_iq_result(Mod, Sock, Id, <<Buf/binary, Data/binary>>);
+                {error, _} = Err ->
+                    Err
+            end
     end.
+
+take_iq(Buf, Id, From) ->
+    case binary:match(Buf, <<"<iq ">>, [{scope, {From, byte_size(Buf) - From}}]) of
+        nomatch ->
+            more;
+        {Pos, _} ->
+            case iq_end(Buf, Pos) of
+                incomplete ->
+                    more;
+                {ok, Gt, End} ->
+                    Open = binary:part(Buf, Pos, Gt - Pos + 1),
+                    case iq_has_id(Open, Id) of
+                        true -> {ok, Open, binary:part(Buf, Pos, End - Pos)};
+                        false -> take_iq(Buf, Id, End)
+                    end
+            end
+    end.
+
+%% Returns the position of the opening tag's `>` and the end of the element.
+iq_end(Buf, Pos) ->
+    case binary:match(Buf, <<">">>, [{scope, {Pos, byte_size(Buf) - Pos}}]) of
+        nomatch ->
+            incomplete;
+        {Gt, _} ->
+            case binary:at(Buf, Gt - 1) of
+                $/ ->
+                    {ok, Gt, Gt + 1};
+                _ ->
+                    case binary:match(Buf, <<"</iq>">>, [{scope, {Gt, byte_size(Buf) - Gt}}]) of
+                        nomatch -> incomplete;
+                        {E, L} -> {ok, Gt, E + L}
+                    end
+            end
+    end.
+
+iq_has_id(Open, Id) ->
+    binary:match(Open, <<"id='", Id/binary, "'">>) =/= nomatch orelse
+        binary:match(Open, <<"id=\"", Id/binary, "\"">>) =/= nomatch.
+
+iq_is_result(Open) ->
+    binary:match(Open, <<"type='result'">>) =/= nomatch orelse
+        binary:match(Open, <<"type=\"result\"">>) =/= nomatch.
 
 recv_until(Mod, Sock, Marker, Acc) ->
     recv_until(Mod, Sock, Marker, Acc, ?TIMEOUT_MS).
