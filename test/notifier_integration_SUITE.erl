@@ -105,7 +105,7 @@ register_and_send_by_user_id(_) ->
     204 = register(#{user_id => <<"alice">>, token => <<"fcm-1">>, platform => <<"android">>}),
     204 = register(#{user_id => <<"alice">>, token => <<"fcm-2">>, platform => <<"ios">>}),
     {200, #{<<"success">> := true, <<"results">> := R}} =
-        send(#{type => notification, user_id => <<"alice">>, notification => #{title => <<"Hi">>}}),
+        send(#{type => notification, user_id => <<"alice">>, alert => #{title => <<"Hi">>}}),
     ?assertEqual([<<"fcm-1">>, <<"fcm-2">>], lists:sort([maps:get(<<"token">>, X) || X <- R])).
 
 voip_token_registered_alongside(_) ->
@@ -114,7 +114,7 @@ voip_token_registered_alongside(_) ->
     }),
     %% A notification only uses FCM...
     {200, #{<<"results">> := [#{<<"token">> := <<"fcm-b">>}]}} =
-        send(#{type => notification, user_id => <<"bob">>, notification => #{body => <<"x">>}}),
+        send(#{type => notification, user_id => <<"bob">>, alert => #{body => <<"x">>}}),
     %% ...a call uses both.
     {200, #{<<"results">> := R}} = send(#{type => voip, user_id => <<"bob">>}),
     ?assertEqual(
@@ -204,7 +204,7 @@ send(Event) ->
     {ok, {{_, Status, _}, _, Resp}} =
         httpc:request(
             post,
-            {url("/v1/events?sync=true"), [], "application/json", jsx:encode(Event)},
+            {url("/v3/notification?sync=true"), [], "application/json", jsx:encode(Event)},
             [],
             [{body_format, binary}]
         ),

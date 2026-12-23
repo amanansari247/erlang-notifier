@@ -1,4 +1,4 @@
-.PHONY: all compile test test-all eunit ct check fmt fmt-check dialyzer xref rel docker up down shell clean
+.PHONY: all compile test test-all eunit ct e2e check fmt fmt-check dialyzer xref rel docker up down shell clean
 
 all: compile
 
@@ -18,6 +18,10 @@ eunit:
 
 ct:
 	rebar3 ct --cover
+
+## Opt-in MongooseIM 5.1.0 Docker E2E Common Test suite
+e2e:
+	MONGOOSEIM_E2E=true rebar3 ct --suite=test/notifier_mongooseim_e2e_SUITE
 
 ## Everything CI runs (needs Docker for the integration tests)
 check: fmt-check compile xref dialyzer test-all

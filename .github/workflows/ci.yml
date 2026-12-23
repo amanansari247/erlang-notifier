@@ -34,6 +34,43 @@ jobs:
           name: ct-logs-otp${{ matrix.otp }}
           path: _build/test/logs
 
+  e2e:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: erlef/setup-beam@v1
+        with:
+          otp-version: "28"
+          rebar3-version: "3.28"
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/rebar3
+            _build
+          key: ${{ runner.os }}-otp28-${{ hashFiles('rebar.lock') }}
+      - name: Run MongooseIM E2E suite (require all 5 tests to pass, 0 skipped)
+        run: |
+          set -o pipefail
+          make e2e 2>&1 | tee /tmp/e2e-ct.log
+          if grep -qE 'Skipped [1-9]' /tmp/e2e-ct.log || ! grep -q 'Passed 5 tests\.' /tmp/e2e-ct.log; then
+            echo "ERROR: Expected all 5 MongooseIM E2E tests to pass with 0 skipped."
+            exit 1
+          fi
+      - name: Clean up E2E Docker resources
+        if: always()
+        run: |
+          docker ps -aq --filter "name=^/notifier-e2e-" | xargs -r docker rm -f
+          docker network ls -q --filter "name=^notifier-e2e-net-" | xargs -r docker network rm || true
+          docker volume ls -q --filter "name=^notifier-e2e-rmq-vol-" | xargs -r docker volume rm -f || true
+      - name: Upload sanitized E2E Common Test logs and container diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ct-logs-e2e
+          path: |
+            _build/test/logs
+            /tmp/e2e-ct.log
+
   docker:
     runs-on: ubuntu-latest
     steps:

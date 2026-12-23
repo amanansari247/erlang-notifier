@@ -178,5 +178,4 @@ collect(Item, Ref, Pid, MRef, Deadline) ->
         {Item, {failed, timeout, sync_timeout}}
     end.
 
-redact(<<Prefix:8/binary, _/binary>>) -> <<Prefix/binary, "...">>;
-redact(Token) -> Token.
+redact(_) -> <<"***">>.
