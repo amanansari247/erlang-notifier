@@ -180,7 +180,11 @@ close_channel(#{channel := Ch, conn_ref := Ref} = S) ->
             ok;
         _ ->
             unlink(Ch),
-            catch amqp_channel:close(Ch)
+            try
+                amqp_channel:close(Ch)
+            catch
+                _:_ -> ok
+            end
     end,
     S#{channel := undefined, conn := undefined, conn_ref := undefined}.
 

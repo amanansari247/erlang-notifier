@@ -1,0 +1,218 @@
+# Native MongooseIM 5.1.0 Integration
+
+`erlang-notifier` supports **unmodified, stock MongooseIM 5.1.0** through configuration alone using MongooseIM's built-in push and RabbitMQ modules. **No custom MongooseIM adapter, source modification, or patch is required.**
+
+Assume MongooseIM 5.1.0 is already installed and functioning. Two native integration paths are supported (use one or the other, not both for the same messages):
+1. **Native HTTP Push (`mod_push_service_mongoosepush`)**: MongooseIM sends XEP-0357 push requests to `POST /v3/notification/:device_id` on `erlang-notifier` (`API_ENABLED=true`). **Stateless**: does **not** require `TOKEN_STORE=postgres`; the device token is registered via XMPP `<enable xmlns='urn:xmpp:push:0' .../>`.
+2. **Native RabbitMQ Events (`mod_event_pusher_rabbit`)**: MongooseIM publishes chat/groupchat events to RabbitMQ topic exchanges, and `erlang-notifier` consumes `chat_msg_recv` / `groupchat_msg_recv`, resolves tokens from PostgreSQL (`TOKEN_STORE=postgres`), and dispatches pushes. **Stateful**: requires PostgreSQL token registration via `POST /v1/tokens` (no XMPP push IQ needed).
+
+## Supported Providers & Key Limitations
+- **FCM (`service: fcm`)**: Supported for both `alert` and `data` pushes.
+- **APNs (`service: apns`)**: Standard APNs alert/background pushes are **not** supported in this phase (`apns_voip` PushKit remains available on `POST /v3/notification`). Native HTTP requests with `service: apns` return **HTTP 501** (`unsupported_provider`, non-410) so MongooseIM preserves push subscriptions.
+- **No cross-integration deduplication**: Enabling both HTTP push and RabbitMQ push for the same messages will send duplicate notifications.
+- **RabbitMQ is not offline-only**: `mod_event_pusher_rabbit` emits events for all received messages regardless of recipient online/offline state, whereas `mod_push_service_mongoosepush` triggers according to MongooseIM's XEP-0357 offline/hibernated push rules.
+
+---
+
+## Safely Backing Up & Merging `mongooseim.toml`
+
+1. **Always back up** your existing configuration before editing:
+   ```bash
+   sudo cp /etc/mongooseim/mongooseim.toml /etc/mongooseim/mongooseim.toml.bak
+   ```
+2. **Never replace** your entire `mongooseim.toml` with the snippets below — merge only the integration sections into your existing file and avoid duplicate `[modules.mod_event_pusher]` or `[outgoing_pools...]` TOML headers.
+3. Do not enable unrelated modules that reference an unconfigured RDBMS pool (for example, `mod_private` defaults to RDBMS in some configs and will fail startup if no RDBMS pool exists).
+
+---
+
+## 1. Native HTTP Integration (`mod_push_service_mongoosepush`)
+
+```text
+XMPP client ──▶ MongooseIM (mod_event_pusher.push + mod_push_service_mongoosepush)
+                     │ POST /v3/notification/:device_id
+                     ▼
+               erlang-notifier ──▶ notifier_dispatch ──▶ FCM ──▶ Mobile device
+```
+
+### MongooseIM `mongooseim.toml` Additions
+Merge these sections into `/etc/mongooseim/mongooseim.toml` (replace `<NOTIFIER_HOST>` and `<NOTIFIER_PORT>`):
+```toml
+[outgoing_pools.http.mongoose_push_http]
+  scope = "global"
+  workers = 50
+
+  [outgoing_pools.http.mongoose_push_http.connection]
+    host = "http://<NOTIFIER_HOST>:<NOTIFIER_PORT>"   # Use HTTPS/reverse proxy in production
+    path_prefix = "/"
+    request_timeout = 10000
+
+[modules.mod_pubsub]
+  plugins = ["push"]
+
+[modules.mod_event_pusher]
+  [modules.mod_event_pusher.push]
+    backend = "mnesia"
+    wpool.workers = 100
+    virtual_pubsub_hosts = ["pubsub.@HOST@"]
+
+[modules.mod_push_service_mongoosepush]
+  pool_name = "mongoose_push_http"
+  api_version = "v3"
+  max_http_connections = 100
+
+[modules.mod_offline]
+  backend = "mnesia"
+```
+
+### Notifier Configuration & Auth Limitation
+```bash
+export API_ENABLED=true
+export HTTP_PORT=<NOTIFIER_PORT>
+export API_KEY=
+export TOKEN_STORE=none
+export AMQP_ENABLED=false
+export MONGOOSEIM_HTTP_ROUTE=/v3/notification/:device_id
+export FCM_SERVICE_ACCOUNT_JSON=/path/to/secrets/service-account.json
+```
+- **Auth limitation**: Unmodified MongooseIM 5.1.0 cannot send custom `Authorization: Bearer` headers. Either leave `API_KEY` empty on an isolated private network / mTLS boundary, or inject `Authorization: Bearer <API_KEY>` at a reverse proxy.
+- **Connectivity check** (from MongooseIM host): `curl -i http://<NOTIFIER_HOST>:<NOTIFIER_PORT>/health`
+
+### XEP-0357 Push Registration & Notification Test
+1. Connect two XMPP accounts (e.g. `alice@<XMPP_DOMAIN>` and `bob@<XMPP_DOMAIN>`) to `<XMPP_SERVER_HOST>:5222`.
+2. In **Bob's** XMPP XML Console, register the FCM device token via XEP-0357 (no `/v1/tokens` call needed):
+```xml
+<iq type='set' id='push-enable-1'>
+  <enable xmlns='urn:xmpp:push:0'
+          jid='pubsub.<XMPP_DOMAIN>'
+          node='bob-android'>
+    <x xmlns='jabber:x:data' type='submit'>
+      <field var='FORM_TYPE'>
+        <value>http://jabber.org/protocol/pubsub#publish-options</value>
+      </field>
+      <field var='service'>
+        <value>fcm</value>
+      </field>
+      <field var='device_id'>
+        <value>YOUR_FCM_TOKEN</value>
+      </field>
+      <field var='silent'>
+        <value>false</value>
+      </field>
+    </x>
+  </enable>
+</iq>
+```
+Expect `<iq type='result' id='push-enable-1'/>`.
+3. **Disconnect Bob** so he is offline, then send a message from **Alice's** XML Console:
+```xml
+<message to='bob@<XMPP_DOMAIN>' type='chat' id='test-push-01'>
+  <body>Testing MongooseIM native HTTP notification</body>
+</message>
+```
+MongooseIM invokes `POST /v3/notification/YOUR_FCM_TOKEN`. Verify on the physical device (HTTP `200` on notifier logs alone does not prove device delivery; check FCM delivery on the phone).
+
+---
+
+## 2. Native RabbitMQ Integration (`mod_event_pusher_rabbit`)
+
+```text
+XMPP client ──▶ MongooseIM (mod_event_pusher.rabbit) ──▶ RabbitMQ (chat_msg / groupchat_msg)
+                                                               │
+                                                               ▼
+Mobile device ◀── FCM ◀── notifier_dispatch ◀── PostgreSQL ◀── notifier_mongooseim_amqp
+```
+
+### MongooseIM `mongooseim.toml` Additions
+Merge these sections into `/etc/mongooseim/mongooseim.toml` (replace `<AMQP_HOST>`, `<AMQP_USER>`, `<AMQP_PASSWORD>`):
+```toml
+[outgoing_pools.rabbit.event_pusher]
+  workers = 10
+
+  [outgoing_pools.rabbit.event_pusher.connection]
+    host = "<AMQP_HOST>"
+    port = 5672
+    username = "<AMQP_USER>"
+    password = "<AMQP_PASSWORD>"
+    confirms_enabled = false
+
+[modules.mod_event_pusher]
+  [modules.mod_event_pusher.rabbit]
+    presence_exchange.name = "presence"
+    chat_msg_exchange.name = "chat_msg"
+    chat_msg_exchange.sent_topic = "chat_msg_sent"
+    chat_msg_exchange.recv_topic = "chat_msg_recv"
+    groupchat_msg_exchange.name = "groupchat_msg"
+    groupchat_msg_exchange.sent_topic = "groupchat_msg_sent"
+    groupchat_msg_exchange.recv_topic = "groupchat_msg_recv"
+```
+
+### Notifier Environment Configuration
+```bash
+export API_ENABLED=true
+export HTTP_PORT=<NOTIFIER_PORT>
+export API_KEY=replace-with-strong-random-key
+export TOKEN_STORE=postgres
+export POSTGRES_HOST=localhost
+export POSTGRES_PORT=5432
+export POSTGRES_USER=notifier
+export POSTGRES_PASSWORD=YOUR_POSTGRES_PASSWORD
+export POSTGRES_DATABASE=notifier
+export POSTGRES_SSL=false
+
+export AMQP_ENABLED=true
+export AMQP_HOST=<AMQP_HOST>
+export AMQP_PORT=5672
+export AMQP_USER=<AMQP_USER>
+export AMQP_PASSWORD=<AMQP_PASSWORD>
+export AMQP_VHOST=/
+export AMQP_DECLARE=true
+
+export MONGOOSEIM_AMQP_QUEUE=mongooseim.events
+export MONGOOSEIM_AMQP_EXCHANGES=chat_msg,groupchat_msg
+export MONGOOSEIM_AMQP_EXCHANGE_TYPE=topic
+export MONGOOSEIM_AMQP_ROUTING_KEYS='#.chat_msg_recv,#.groupchat_msg_recv'
+export FCM_SERVICE_ACCOUNT_JSON=/path/to/secrets/service-account.json
+```
+> **Shell quoting:** Always single-quote `'#.chat_msg_recv,#.groupchat_msg_recv'` in shell exports so `#` is not treated as a comment.
+
+### PostgreSQL Token Registration & Notification Test (No XMPP Push IQ Needed)
+Register Bob's FCM token against his **lowercase bare JID** via `POST /v1/tokens`:
+```bash
+curl -i -X POST http://<NOTIFIER_HOST>:<NOTIFIER_PORT>/v1/tokens \
+  -H 'Authorization: Bearer replace-with-strong-random-key' \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "user_id": "bob@<XMPP_DOMAIN>",
+    "provider": "fcm",
+    "platform": "android",
+    "token": "YOUR_FCM_TOKEN"
+  }'
+```
+Expect `HTTP/1.1 204 No Content`.
+
+Validate RabbitMQ queue/bindings and send a test XMPP message from Alice to Bob:
+```bash
+rabbitmqctl list_queues name consumers messages
+rabbitmqctl list_bindings
+```
+Confirm `mongooseim.events` has `1` consumer and bindings for `#.chat_msg_recv` / `#.groupchat_msg_recv`. Then send an XMPP message to `bob@<XMPP_DOMAIN>` and confirm delivery on the physical device.
+
+### Cross-Machine RabbitMQ Connectivity Note
+If MongooseIM and RabbitMQ run on separate hosts, ensure RabbitMQ is not bound exclusively to `127.0.0.1` (for example, check `NODE_IP_ADDRESS` in `rabbitmq-env.conf` and `listeners.tcp.*` in `rabbitmq.conf`) and verify `nc -vz -w 5 <AMQP_HOST> 5672` from the MongooseIM host.
+
+---
+
+## 3. Switching Between HTTP and RabbitMQ Configs
+
+Keep separate backups of your **complete** working `mongooseim.toml` files (never overwrite with partial snippets):
+```bash
+# Save full working configs after verifying each mode
+sudo cp /etc/mongooseim/mongooseim.toml /etc/mongooseim/mongooseim.toml.http-working
+sudo cp /etc/mongooseim/mongooseim.toml /etc/mongooseim/mongooseim.toml.rabbit-working
+
+# Switch cleanly (e.g. to RabbitMQ)
+sudo mongooseimctl stop
+sudo cp /etc/mongooseim/mongooseim.toml.rabbit-working /etc/mongooseim/mongooseim.toml
+sudo mongooseimctl start
+sudo mongooseimctl status
+```

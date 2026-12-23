@@ -18,6 +18,7 @@
 all() ->
     [
         health_reports_components,
+        v1_events_is_removed,
         rejects_missing_api_key,
         rejects_invalid_event,
         async_event_is_accepted_and_delivered,
@@ -30,6 +31,8 @@ all() ->
         token_endpoints_need_store,
         token_endpoints_validate_input,
         amqp_body_ack_and_reject,
+        mongooseim_http_fcm_alert_and_data,
+        mongooseim_http_errors_and_apns_501,
         metrics_exposed
     ].
 
@@ -100,14 +103,36 @@ health_reports_components(_) ->
         Body
     ).
 
+v1_events_is_removed(_) ->
+    {404, _} = request(post, "/v1/events", #{<<"service">> => <<"fcm">>, <<"data">> => #{}}, auth()).
+
 rejects_missing_api_key(_) ->
-    {401, #{<<"error">> := <<"unauthorized">>}} = request(post, "/v1/events", #{}, []),
-    {401, _} = request(post, "/v1/events", #{}, [{"authorization", "Bearer wrong"}]).
+    {401, #{<<"error">> := <<"unauthorized">>}} = request(post, "/v3/notification", #{}, []),
+    {401, _} = request(post, "/v3/notification", #{}, [{"authorization", "Bearer wrong"}]).
 
 rejects_invalid_event(_) ->
     {400, #{<<"error">> := <<"invalid_event">>}} = post_event(#{<<"type">> => <<"data">>}, false),
+    {400, #{<<"error">> := <<"invalid_event">>}} =
+        post_event(
+            #{
+                <<"service">> => <<"fcm">>,
+                <<"providers">> => [<<"apns_voip">>],
+                <<"tokens">> => [#{<<"token">> => <<"t1">>}],
+                <<"data">> => #{<<"k">> => <<"v">>}
+            },
+            false
+        ),
+    {501, #{<<"error">> := <<"unsupported_provider">>}} =
+        post_event(
+            #{
+                <<"service">> => <<"apns">>,
+                <<"tokens">> => [#{<<"token">> => <<"t1">>}],
+                <<"alert">> => #{<<"body">> => <<"Hi">>}
+            },
+            false
+        ),
     {400, #{<<"error">> := <<"invalid_request">>}} =
-        raw_request(post, "/v1/events", <<"{not json">>, auth()).
+        raw_request(post, "/v3/notification", <<"{not json">>, auth()).
 
 async_event_is_accepted_and_delivered(_) ->
     mock_fcm(fun(_Token) -> {200, <<"{\"name\":\"projects/test-project/messages/1\"}">>} end),
@@ -146,7 +171,16 @@ sync_notification_reports_per_device_outcomes(_) ->
     {200, #{<<"success">> := false, <<"results">> := Results}} =
         post_event(
             #{
-                <<"notification">> => #{<<"title">> => <<"Hi">>, <<"body">> => <<"There">>},
+                <<"service">> => <<"fcm">>,
+                <<"time_to_live">> => 120,
+                <<"collapse_key">> => <<"chat-1">>,
+                <<"alert">> => #{
+                    <<"title">> => <<"Hi">>,
+                    <<"body">> => <<"There">>,
+                    <<"badge">> => 1,
+                    <<"sound">> => <<"default">>
+                },
+                <<"data">> => #{<<"conversation_id">> => <<"123">>},
                 <<"tokens">> => [
                     #{<<"token">> => T}
                  || T <- [<<"good">>, <<"gone">>, <<"badtok">>, <<"badpayload">>]
@@ -202,7 +236,7 @@ sync_voip_goes_to_apns_and_fcm(_) ->
         post_event(
             #{
                 <<"type">> => <<"voip">>,
-                <<"notification">> => #{<<"title">> => <<"Alice">>},
+                <<"alert">> => #{<<"title">> => <<"Alice">>},
                 <<"data">> => #{<<"call_id">> => <<"c1">>},
                 <<"tokens">> => [
                     #{<<"token">> => <<"android-fcm">>, <<"provider">> => <<"fcm">>},
@@ -297,6 +331,64 @@ amqp_body_ack_and_reject(_) ->
     %% A valid event with no deliverable device is consumed, not dead-lettered.
     ?assertEqual(ack, notifier_amqp_consumer:handle_body(<<"{\"type\":\"data\",\"user_id\":\"x\"}">>)).
 
+mongooseim_http_fcm_alert_and_data(_) ->
+    mock_fcm(fun(_Token) -> {200, <<"{\"name\":\"projects/test-project/messages/mim-1\"}">>} end),
+    {401, #{<<"error">> := <<"unauthorized">>}} =
+        request(post, "/v3/notification/mim-tok-1", #{<<"service">> => <<"fcm">>, <<"data">> => #{}}, []),
+    {200, #{<<"status">> := <<"ok">>}} =
+        request(
+            post,
+            "/v3/notification/mim-tok-1",
+            #{
+                <<"service">> => <<"fcm">>,
+                <<"priority">> => <<"high">>,
+                <<"alert">> => #{<<"title">> => <<"Alice">>, <<"body">> => <<"Ping">>}
+            },
+            auth()
+        ),
+    {200, #{<<"status">> := <<"ok">>}} =
+        request(
+            post,
+            "/v3/notification/mim-tok-2",
+            #{
+                <<"service">> => <<"fcm">>,
+                <<"data">> => #{<<"message-count">> => 4}
+            },
+            auth()
+        ),
+    FcmCalls = [M || {fcm, M} <- ets:lookup(calls, fcm)],
+    ?assertEqual(2, length(FcmCalls)),
+    [AlertMsg, DataMsg] = FcmCalls,
+    ?assertEqual(<<"mim-tok-1">>, maps:get(<<"token">>, AlertMsg)),
+    ?assertMatch(
+        #{<<"title">> := <<"Alice">>, <<"body">> := <<"Ping">>}, maps:get(<<"notification">>, AlertMsg)
+    ),
+    ?assertEqual(<<"mim-tok-2">>, maps:get(<<"token">>, DataMsg)),
+    ?assertEqual(<<"4">>, maps:get(<<"message-count">>, maps:get(<<"data">>, DataMsg))).
+
+mongooseim_http_errors_and_apns_501(_) ->
+    {501, #{<<"error">> := <<"unsupported_provider">>}} =
+        request(
+            post,
+            "/v3/notification/apns-tok",
+            #{<<"service">> => <<"apns">>, <<"alert">> => #{<<"body">> => <<"Hi">>}},
+            auth()
+        ),
+    {400, #{<<"error">> := <<"invalid_payload">>}} =
+        request(post, "/v3/notification/tok-1", #{<<"data">> => #{}}, auth()),
+    {400, #{<<"error">> := <<"invalid_request">>}} =
+        raw_request(post, "/v3/notification/tok-1", <<"{bad">>, auth()),
+    {405, #{<<"error">> := <<"method_not_allowed">>}} =
+        request(get, "/v3/notification/tok-1", none, auth()),
+    mock_fcm(fun
+        (<<"dead-tok">>) -> {404, err(<<"UNREGISTERED">>, <<"Requested entity was not found.">>)};
+        (<<"err-tok">>) -> {500, err(<<"INTERNAL">>, <<"backend error">>)}
+    end),
+    {410, #{<<"error">> := <<"device_not_registered">>}} =
+        request(post, "/v3/notification/dead-tok", #{<<"service">> => <<"fcm">>, <<"data">> => #{}}, auth()),
+    {502, #{<<"error">> := <<"delivery_failed">>}} =
+        request(post, "/v3/notification/err-tok", #{<<"service">> => <<"fcm">>, <<"data">> => #{}}, auth()).
+
 metrics_exposed(_) ->
     {ok, {{_, 200, _}, _, Body}} = httpc:request(get, {url("/metrics"), []}, [], [{body_format, binary}]),
     ?assertNotEqual(nomatch, binary:match(Body, <<"notifier_deliveries_total">>)).
@@ -334,8 +426,8 @@ auth() -> [{"authorization", "Bearer " ++ ?KEY}].
 post_event(Event, Sync) ->
     Path =
         case Sync of
-            true -> "/v1/events?sync=true";
-            false -> "/v1/events"
+            true -> "/v3/notification?sync=true";
+            false -> "/v3/notification"
         end,
     request(post, Path, Event, auth()).
 
