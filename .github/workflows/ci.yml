@@ -52,7 +52,7 @@ jobs:
         run: |
           set -o pipefail
           make e2e 2>&1 | tee /tmp/e2e-ct.log
-          if grep -qE 'Skipped [1-9]' /tmp/e2e-ct.log || ! grep -q 'Passed 5 tests\.' /tmp/e2e-ct.log; then
+          if grep -qE 'Skipped [1-9]' /tmp/e2e-ct.log || ! grep -qE 'All 5 tests passed\.|Passed 5 tests\.' /tmp/e2e-ct.log; then
             echo "ERROR: Expected all 5 MongooseIM E2E tests to pass with 0 skipped."
             exit 1
           fi
