@@ -122,6 +122,10 @@ init_per_group(http, Config) ->
         ok = wait_for_mongooseim(MimName, ?MIM_HTTP_C2S_PORT),
         ok = register_xmpp_user(MimName, "alice", "alicepass"),
         ok = register_xmpp_user(MimName, "bob", "bobpass"),
+        %% One recipient per HTTP test: push subscriptions persist per user,
+        %% so sharing Bob would leak subscriptions between tests.
+        ok = register_xmpp_user(MimName, "bobdead", "bobdeadpass"),
+        ok = register_xmpp_user(MimName, "bobios", "bobiospass"),
         [{mim_container, MimName}, {c2s_port, ?MIM_HTTP_C2S_PORT} | Config]
     catch
         Class:Reason:Stack ->
@@ -318,7 +322,7 @@ http_push_fcm_unregistered_returns_410_and_stops_subsequent_pushes(Config) ->
         {ok, {404, [], <<"{\"error\":{\"code\":404,\"status\":\"NOT_FOUND\"}}">>}}
     end),
     {ok, Bob} = notifier_xmpp_c2s_helper:connect(
-        "127.0.0.1", Port, ?XMPP_DOMAIN, <<"bob">>, <<"bobpass">>, <<"mobile">>
+        "127.0.0.1", Port, ?XMPP_DOMAIN, <<"bobdead">>, <<"bobdeadpass">>, <<"mobile">>
     ),
     ok = notifier_xmpp_c2s_helper:enable_push(
         Bob, <<"pubsub.e2e.localhost">>, <<"bob-dead">>, <<"fcm">>, Token, false
@@ -329,7 +333,7 @@ http_push_fcm_unregistered_returns_410_and_stops_subsequent_pushes(Config) ->
         "127.0.0.1", Port, ?XMPP_DOMAIN, <<"alice">>, <<"alicepass">>, <<"desktop">>
     ),
     ok = notifier_xmpp_c2s_helper:send_message(
-        Alice, <<"bob@e2e.localhost">>, <<"msg-http-dead-1">>, <<"First attempt">>
+        Alice, <<"bobdead@e2e.localhost">>, <<"msg-http-dead-1">>, <<"First attempt">>
     ),
     FirstSent = wait_for_sent(1, 10000),
     ?assertEqual(1, length(FirstSent)),
@@ -338,7 +342,7 @@ http_push_fcm_unregistered_returns_410_and_stops_subsequent_pushes(Config) ->
     ets:delete_all_objects(e2e_sent),
     mock_fcm_response(fun(_) -> {ok, {200, [], <<"{\"name\":\"projects/e2e-project/messages/2\"}">>}} end),
     ok = notifier_xmpp_c2s_helper:send_message(
-        Alice, <<"bob@e2e.localhost">>, <<"msg-http-dead-2">>, <<"Second attempt">>
+        Alice, <<"bobdead@e2e.localhost">>, <<"msg-http-dead-2">>, <<"Second attempt">>
     ),
     timer:sleep(1000),
     ok = notifier_xmpp_c2s_helper:disconnect(Alice),
@@ -347,7 +351,7 @@ http_push_fcm_unregistered_returns_410_and_stops_subsequent_pushes(Config) ->
 http_push_apns_unsupported_preserves_subscription(Config) ->
     Port = ?config(c2s_port, Config),
     {ok, Bob} = notifier_xmpp_c2s_helper:connect(
-        "127.0.0.1", Port, ?XMPP_DOMAIN, <<"bob">>, <<"bobpass">>, <<"ios">>
+        "127.0.0.1", Port, ?XMPP_DOMAIN, <<"bobios">>, <<"bobiospass">>, <<"ios">>
     ),
     ok = notifier_xmpp_c2s_helper:enable_push(
         Bob, <<"pubsub.e2e.localhost">>, <<"bob-ios">>, <<"apns">>, <<"e2e-apns-token-1">>, false
@@ -358,7 +362,7 @@ http_push_apns_unsupported_preserves_subscription(Config) ->
         "127.0.0.1", Port, ?XMPP_DOMAIN, <<"alice">>, <<"alicepass">>, <<"desktop">>
     ),
     ok = notifier_xmpp_c2s_helper:send_message(
-        Alice, <<"bob@e2e.localhost">>, <<"msg-http-apns-1">>, <<"APNs unsupported">>
+        Alice, <<"bobios@e2e.localhost">>, <<"msg-http-apns-1">>, <<"APNs unsupported">>
     ),
     timer:sleep(1000),
     ok = notifier_xmpp_c2s_helper:disconnect(Alice),
