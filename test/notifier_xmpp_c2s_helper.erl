@@ -192,8 +192,23 @@ authenticate_and_bind(SslSock, Domain, User, Password, Resource) ->
                             ok = ssl:send(SslSock, BindStanza),
                             case wait_iq_result(ssl, SslSock, BindId, <<>>) of
                                 ok ->
-                                    ok = ssl:send(SslSock, <<"<presence/>">>),
-                                    {ok, <<User/binary, "@", Domain/binary, "/", Resource/binary>>};
+                                    %% MongooseIM 5.1.0 (ejabberd_c2s) stays in
+                                    %% wait_for_session_or_sm until a session IQ
+                                    %% arrives; other stanzas get a 503.
+                                    SessionId = <<"session-1">>,
+                                    SessionStanza = [
+                                        <<"<iq type='set' id='">>,
+                                        SessionId,
+                                        <<"'><session xmlns='urn:ietf:params:xml:ns:xmpp-session'/></iq>">>
+                                    ],
+                                    ok = ssl:send(SslSock, SessionStanza),
+                                    case wait_iq_result(ssl, SslSock, SessionId, <<>>) of
+                                        ok ->
+                                            ok = ssl:send(SslSock, <<"<presence/>">>),
+                                            {ok, <<User/binary, "@", Domain/binary, "/", Resource/binary>>};
+                                        {error, _} = SessErr ->
+                                            SessErr
+                                    end;
                                 {error, _} = Err ->
                                     Err
                             end;
