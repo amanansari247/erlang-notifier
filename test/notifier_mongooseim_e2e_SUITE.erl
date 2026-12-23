@@ -111,7 +111,7 @@ init_per_group(http, Config) ->
         ]),
         Cmd = lists:flatten(
             io_lib:format(
-                "docker run -d --name ~s --platform linux/amd64 "
+                "docker run -d --name ~s --platform linux/amd64 -e JOIN_CLUSTER=false "
                 "--add-host=host.docker.internal:host-gateway "
                 "-p 127.0.0.1:~p:5222 "
                 "-v ~s:/member/mongooseim.toml:ro ~s",
@@ -129,7 +129,7 @@ init_per_group(http, Config) ->
                 probe_mim_diag(MimName, ?MIM_HTTP_C2S_PORT)
             end),
             cleanup_http_group(MimName),
-            ct:fail({group_init_failed, http, Class, Reason, Stack})
+            ct:fail({group_init_failed, http, Class, sanitize_term(Reason), sanitize_term(Stack)})
     end;
 init_per_group(rabbitmq, Config) ->
     RunId = ?config(run_id, Config),
@@ -165,13 +165,12 @@ init_per_group(rabbitmq, Config) ->
         {0, _} = sh(RmqCmd),
         ok = wait_for_postgres(PgName),
         ok = wait_for_rabbitmq(RmqName),
-        {0, _} = sh("docker exec --user rabbitmq " ++ RmqName ++ " rabbitmqctl add_vhost e2e"),
         {0, _} = sh(
             "docker exec --user rabbitmq " ++ RmqName ++ " rabbitmqctl add_user mim_e2e mim_e2e_pass"
         ),
         {0, _} = sh(
             "docker exec --user rabbitmq " ++ RmqName ++
-                " rabbitmqctl set_permissions -p e2e mim_e2e '.*' '.*' '.*'"
+                " rabbitmqctl set_permissions -p / mim_e2e '.*' '.*' '.*'"
         ),
         %% Write MongooseIM RabbitMQ config & start container
         TomlPath = filename:join(TmpDir, "mongooseim-rmq.toml"),
@@ -194,7 +193,7 @@ init_per_group(rabbitmq, Config) ->
             {"AMQP_PORT", integer_to_list(?RMQ_PORT)},
             {"AMQP_USER", "mim_e2e"},
             {"AMQP_PASSWORD", "mim_e2e_pass"},
-            {"AMQP_VHOST", "e2e"},
+            {"AMQP_VHOST", "/"},
             {"AMQP_DECLARE", "true"},
             {"FCM_SERVICE_ACCOUNT_JSON", SaPath},
             {"FCM_PROJECT_ID", ""},
@@ -205,7 +204,7 @@ init_per_group(rabbitmq, Config) ->
         ]),
         MimCmd = lists:flatten(
             io_lib:format(
-                "docker run -d --name ~s --network ~s --platform linux/amd64 "
+                "docker run -d --name ~s --network ~s --platform linux/amd64 -e JOIN_CLUSTER=false "
                 "-p 127.0.0.1:~p:5222 "
                 "-v ~s:/member/mongooseim.toml:ro ~s",
                 [MimName, Net, ?MIM_RMQ_C2S_PORT, TomlPath, ?MIM_IMAGE]
@@ -245,7 +244,7 @@ init_per_group(rabbitmq, Config) ->
                 probe_mim_diag(MimName, ?MIM_RMQ_C2S_PORT)
             end),
             cleanup_rabbitmq_group([MimName, RmqName, PgName], RmqVol),
-            ct:fail({group_init_failed, rabbitmq, Class, Reason, Stack})
+            ct:fail({group_init_failed, rabbitmq, Class, sanitize_term(Reason), sanitize_term(Stack)})
     end.
 
 end_per_group(http, Config) ->
@@ -517,12 +516,21 @@ wait_for_pg_token_deleted_loop(UserId, Deadline) ->
 register_xmpp_user(MimName, User, Pass) ->
     Cmd = lists:flatten(
         io_lib:format(
-            "docker exec ~s /usr/lib/mongooseim/bin/mongooseimctl register ~s ~s ~s",
-            [MimName, User, binary_to_list(?XMPP_DOMAIN), Pass]
+            "docker exec ~s /usr/lib/mongooseim/bin/mongooseimctl register_identified ~s ~s ~s",
+            [
+                shell_quote(MimName),
+                shell_quote(User),
+                shell_quote(binary_to_list(?XMPP_DOMAIN)),
+                shell_quote(Pass)
+            ]
         )
     ),
-    {0, _} = sh(Cmd),
-    ok.
+    case sh(Cmd) of
+        {0, _} ->
+            ok;
+        {Status, Out} ->
+            error({register_xmpp_user_failed, User, Status, sanitize_diagnostics(Out)})
+    end.
 
 wait_for_mongooseim(MimName, C2sPort) ->
     wait_until_container(
@@ -574,7 +582,7 @@ wait_for_rabbitmq(RmqName) ->
 wait_for_amqp_consumer(RmqName, Queue) ->
     Cmd = lists:flatten(
         io_lib:format(
-            "docker exec --user rabbitmq ~s rabbitmqctl list_queues -p e2e name consumers 2>/dev/null | grep -q '^~s\s\+1$'",
+            "docker exec --user rabbitmq ~s rabbitmqctl list_queues -p / name consumers 2>/dev/null | grep -q '^~s[[:space:]]\\+1$'",
             [RmqName, Queue]
         )
     ),
@@ -627,6 +635,9 @@ capture_container_diagnostics(Name, Label, ReadinessFun) ->
         "docker inspect --format '" ++ Fmt ++ "' " ++ shell_quote(Name) ++ " 2>&1"
     ),
     {LogsExit, LogsOut} = sh("docker logs --tail 80 " ++ shell_quote(Name) ++ " 2>&1"),
+    %% MongooseIM application logs (mongooseim.log, crash.log, erlang.log.*);
+    %% entrypoint output alone hides Erlang crash reports.
+    {AppLogsExit, AppLogsOut} = capture_app_logs(Name),
     ReadinessDiag =
         case ReadinessFun of
             undefined ->
@@ -641,19 +652,44 @@ capture_container_diagnostics(Name, Label, ReadinessFun) ->
     ct:pal(
         "=== Container diagnostics (~s / ~s) ===~n"
         "inspect (~p): ~s~n"
-        "readiness: ~p~n"
-        "logs (~p):~n~s",
+        "readiness: ~s~n"
+        "logs (~p):~n~s~n"
+        "app logs (~p):~n~s",
         [
             Label,
             Name,
             InspectExit,
             sanitize_diagnostics(InspectOut),
-            ReadinessDiag,
+            sanitize_term(ReadinessDiag),
             LogsExit,
-            sanitize_diagnostics(LogsOut)
+            sanitize_diagnostics(LogsOut),
+            AppLogsExit,
+            sanitize_diagnostics(AppLogsOut)
         ]
     ),
     ok.
+
+%% Copies /var/log/mongooseim out of the container (docker cp also works on an exited
+%% container) and keeps the real exit codes of docker cp and tail, not of a pipe's last stage.
+capture_app_logs(Name) ->
+    case sh("mktemp -d") of
+        {0, TmpOut} ->
+            Dir = string:trim(TmpOut),
+            {CpExit, CpOut} = sh(
+                "docker cp " ++ shell_quote(Name) ++ ":/var/log/mongooseim " ++
+                    shell_quote(Dir) ++ " 2>&1"
+            ),
+            {TailExit, TailOut} = sh("tail -n 100 " ++ shell_quote(Dir) ++ "/mongooseim/* 2>&1"),
+            _ = sh("rm -rf " ++ shell_quote(Dir)),
+            {{docker_cp, CpExit, tail, TailExit}, CpOut ++ last_lines(TailOut, 400)};
+        {Exit, Out} ->
+            {{mktemp, Exit}, Out}
+    end.
+
+last_lines(Text, Max) ->
+    Lines = string:split(Text, "\n", all),
+    Keep = lists:nthtail(max(0, length(Lines) - Max), Lines),
+    lists:flatten(lists:join("\n", Keep)).
 
 probe_mim_diag(MimName, C2sPort) ->
     StreamProbe = notifier_xmpp_c2s_helper:probe_stream("127.0.0.1", C2sPort, ?XMPP_DOMAIN, 2000),
@@ -664,18 +700,68 @@ probe_mim_diag(MimName, C2sPort) ->
 
 sanitize_diagnostics(Text) ->
     Bin = iolist_to_binary(Text),
+    ByValue = lists:foldl(
+        fun(Secret, Acc) -> binary:replace(Acc, Secret, <<"***">>, [global]) end,
+        Bin,
+        diagnostic_secret_variants()
+    ),
+    Redacted = lists:foldl(
+        fun({Pattern, Replacement, Opts}, Acc) ->
+            re:replace(Acc, Pattern, Replacement, [global, {return, binary} | Opts])
+        end,
+        ByValue,
+        diagnostic_redaction_patterns()
+    ),
+    binary_to_list(Redacted).
+
+%% Any term (readiness results, crash reasons, stack traces) goes through the same redaction.
+sanitize_term(Term) ->
+    sanitize_diagnostics(io_lib:format("~p", [Term])).
+
+diagnostic_secret_variants() ->
     Secrets = [
         <<"e2e-test-rmq-cookie">>,
         <<"notifier_e2e_pass">>,
         <<"mim_e2e_pass">>,
-        <<?API_KEY>>
+        <<?API_KEY>>,
+        <<"alicepass">>,
+        <<"bobpass">>,
+        <<"carolpass">>
     ],
-    Redacted = lists:foldl(
-        fun(Secret, Acc) -> binary:replace(Acc, Secret, <<"***">>, [global]) end,
-        Bin,
-        Secrets
-    ),
-    binary_to_list(Redacted).
+    Variants = [V || S <- Secrets, V <- secret_variants(S), V =/= <<>>],
+    %% Longest first, so a secret inside a longer variant is redacted whole.
+    lists:sort(fun(A, B) -> byte_size(A) >= byte_size(B) end, lists:usort(Variants)).
+
+%% Raw, percent-encoded, base64 and hex (both cases) copies of each secret.
+secret_variants(Secret) ->
+    Hex = iolist_to_binary([io_lib:format("~2.16.0b", [C]) || <<C>> <= Secret]),
+    [Secret, percent_encode(Secret), base64:encode(Secret), Hex, string:uppercase(Hex)].
+
+percent_encode(Bin) ->
+    iolist_to_binary([percent_char(C) || <<C>> <= Bin]).
+
+percent_char(C) when
+    C >= $a, C =< $z;
+    C >= $A, C =< $Z;
+    C >= $0, C =< $9;
+    C =:= $-;
+    C =:= $.;
+    C =:= $_;
+    C =:= $~
+->
+    C;
+percent_char(C) ->
+    io_lib:format("%~2.16.0B", [C]).
+
+%% Pattern-based redaction for credentials we do not know by value.
+diagnostic_redaction_patterns() ->
+    [
+        {"(?i)(passw(?:or)?d|secret|api[_-]?key|cookie)([\"']?\\s*[:=]\\s*[\"']?)[^\\s,\"'}&]+", "\\1\\2***",
+            []},
+        {"(?i)(authorization:\\s*(?:bearer|basic)\\s+)\\S+", "\\1***", []},
+        {"(<auth[^>]*>)[^<]+(</auth>)", "\\1***\\2", []},
+        {"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----", "***", [dotall]}
+    ].
 
 cleanup_http_group(MimName) ->
     _ = application:stop(erlang_notifier),
@@ -761,11 +847,13 @@ mim_http_toml() ->
         "    shaper = \"c2s_shaper\"\n",
         "    max_stanza_size = 262144\n",
         "    tls.mode = \"starttls\"\n",
-        "    tls.certfile = \"priv/ssl/fake_cert.pem\"\n",
-        "    tls.keyfile = \"priv/ssl/fake_key.pem\"\n"
+        "    tls.certfile = \"priv/ssl/fake_server.pem\"\n",
+        "    tls.dhfile = \"priv/ssl/fake_dh_server.pem\"\n"
         "\n",
         "[auth]\n",
-        "  methods = [\"internal\"]\n"
+        "  methods = [\"internal\"]\n",
+        "  sasl_mechanisms = [\"plain\"]\n",
+        "  [auth.internal]\n"
         "\n",
         "[outgoing_pools.http.mongoose_push_http]\n",
         "  scope = \"global\"\n",
@@ -793,13 +881,14 @@ mim_http_toml() ->
         "  backend = \"mnesia\"\n"
         "\n",
         "[shaper.normal]\n",
-        "  max_rate = 1000\n",
-        "[shaper.c2s_shaper]\n",
-        "  max_rate = 100000\n",
-        "[acl.local]\n",
-        "  user_regexp = \"\"\n",
-        "[access.c2s]\n",
-        "  all = \"allow\"\n"
+        "  max_rate = 1000\n"
+        "\n",
+        "[acl]\n",
+        "  local = [{}]\n"
+        "\n",
+        "[access]\n",
+        "  c2s = [{acl = \"all\", value = \"allow\"}]\n",
+        "  c2s_shaper = [{acl = \"all\", value = \"normal\"}]\n"
     ].
 
 mim_rabbitmq_toml() ->
@@ -817,11 +906,13 @@ mim_rabbitmq_toml() ->
         "    shaper = \"c2s_shaper\"\n",
         "    max_stanza_size = 262144\n",
         "    tls.mode = \"starttls\"\n",
-        "    tls.certfile = \"priv/ssl/fake_cert.pem\"\n",
-        "    tls.keyfile = \"priv/ssl/fake_key.pem\"\n"
+        "    tls.certfile = \"priv/ssl/fake_server.pem\"\n",
+        "    tls.dhfile = \"priv/ssl/fake_dh_server.pem\"\n"
         "\n",
         "[auth]\n",
-        "  methods = [\"internal\"]\n"
+        "  methods = [\"internal\"]\n",
+        "  sasl_mechanisms = [\"plain\"]\n",
+        "  [auth.internal]\n"
         "\n",
         "[outgoing_pools.rabbit.event_pusher]\n",
         "  workers = 5\n",
@@ -830,7 +921,6 @@ mim_rabbitmq_toml() ->
         "    port = 5672\n",
         "    username = \"mim_e2e\"\n",
         "    password = \"mim_e2e_pass\"\n",
-        "    virtual_host = \"e2e\"\n",
         "    confirms_enabled = false\n"
         "\n",
         "[modules.mod_event_pusher]\n",
@@ -844,11 +934,12 @@ mim_rabbitmq_toml() ->
         "    groupchat_msg_exchange.recv_topic = \"groupchat_msg_recv\"\n"
         "\n",
         "[shaper.normal]\n",
-        "  max_rate = 1000\n",
-        "[shaper.c2s_shaper]\n",
-        "  max_rate = 100000\n",
-        "[acl.local]\n",
-        "  user_regexp = \"\"\n",
-        "[access.c2s]\n",
-        "  all = \"allow\"\n"
+        "  max_rate = 1000\n"
+        "\n",
+        "[acl]\n",
+        "  local = [{}]\n"
+        "\n",
+        "[access]\n",
+        "  c2s = [{acl = \"all\", value = \"allow\"}]\n",
+        "  c2s_shaper = [{acl = \"all\", value = \"normal\"}]\n"
     ].
