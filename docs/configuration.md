@@ -28,7 +28,7 @@
 
 ---
 
-## Complete Environment Variable Reference (All 52 Variables)
+## Complete Environment Variable Reference (All 53 Variables)
 
 ### HTTP API & Authentication
 
@@ -94,11 +94,12 @@
 
 | Variable | Purpose | Type | Accepted Values | Default | Mandatory / Conditional | Validation & Failure Effect |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| `MONGOOSEIM_HTTP_ROUTE` | Cowboy route for unified notification HTTP push (derives both `<prefix>` and `<prefix>/:device_id`) | `str` | Path starting with `/`, ending with `/:device_id` | `/v3/notification/:device_id` | Optional (used when `API_ENABLED=true`) | Must not conflict with reserved routes (`/v1/tokens`, `/health`, `/metrics`, `/api-docs`, or legacy `/v1/events`). Invalid route crashes boot. |
+| `MONGOOSEIM_HTTP_ROUTE` | Cowboy route for unified notification HTTP push (derives both `<prefix>` and `<prefix>/:device_id`) | `str` | Path starting with `/`, ending with `/:device_id` | `/v3/notification/:device_id` | Optional (used when `API_ENABLED=true`) | Must not conflict with reserved routes (`/v1/tokens`, `/health`, `/metrics`, `/api-docs`, or legacy `/v1/events`). A route whose prefix is the parent of a reserved route is also rejected: `/v1/:device_id` would shadow `/v1/tokens`. Invalid route crashes boot. |
 | `MONGOOSEIM_AMQP_QUEUE` | Queue name for `mod_event_pusher_rabbit` consumer | `bin` | Non-empty queue name, or empty to disable | `""` | Mandatory (non-empty) for MongooseIM RabbitMQ | Must differ from `AMQP_QUEUE` (`mongooseim_amqp_queue_conflict` crashes boot). Requires `TOKEN_STORE=postgres` when `AMQP_ENABLED=true` (`mongooseim_amqp_requires_token_store` fails boot). |
 | `MONGOOSEIM_AMQP_EXCHANGES` | Comma-separated MongooseIM exchanges to declare/bind | `bin_list` | Exchange names | `chat_msg,groupchat_msg` | Optional (when `MONGOOSEIM_AMQP_QUEUE` is set) | Declared with `durable=false` to match MongooseIM 5.1.0 `mongoose_amqp.erl`. |
 | `MONGOOSEIM_AMQP_EXCHANGE_TYPE` | Exchange type for MongooseIM exchanges | `bin` | `topic`, `direct`, `fanout`, `headers` | `topic` | Optional | Non-empty string required when MongooseIM AMQP is enabled. |
 | `MONGOOSEIM_AMQP_ROUTING_KEYS` | Comma-separated routing keys bound to `MONGOOSEIM_AMQP_QUEUE` | `bin_list` | Routing key patterns | `#.chat_msg_recv,#.groupchat_msg_recv` | Optional | Quote `#` in shell exports! |
+| `MONGOOSEIM_AMQP_INCLUDE_SUMMARY` | Include message content (sender, body, and any summary fields in `data`) in the FCM payload built from MongooseIM RabbitMQ events | `bool` | `true`, `false` | `false` | Optional | Privacy trade-off: with `false` the whole FCM payload, including `data`, carries no message content. Applies to both `chat_msg` and `groupchat_msg` events. |
 
 ### XMPP External Push Component (XEP-0114 / XEP-0357, e.g. ejabberd)
 

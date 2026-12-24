@@ -66,7 +66,9 @@ http_flow_cases() ->
         http_fcm_alert_and_data,
         http_error_handling,
         http_fcm_unregistered_returns_410,
-        http_apns_returns_501_without_dispatch
+        http_apns_returns_501_without_dispatch,
+        http_unknown_fields_return_400_without_delivery,
+        http_native_fields_still_accepted
     ].
 
 rabbitmq_contract_cases() ->
@@ -77,7 +79,13 @@ rabbitmq_contract_cases() ->
         handle_message_dispatches_normalized_chat,
         handle_message_ignores_non_push_events,
         handle_message_rejects_invalid,
-        handle_message_dispatch_errors
+        handle_message_dispatch_errors,
+        amqp_summary_disabled_chat_and_groupchat,
+        amqp_summary_enabled_chat_and_groupchat,
+        amqp_failed_subscribe_closes_channel,
+        amqp_failed_setup_call_closes_channel,
+        amqp_submit_failure_requeues_after_delay_and_recovers,
+        amqp_stale_tags_are_dropped
     ].
 
 rabbitmq_flow_cases() ->
@@ -88,7 +96,8 @@ rabbitmq_flow_cases() ->
         amqp_ignored_events_are_not_delivered,
         amqp_missing_token_is_acked,
         amqp_invalid_messages_are_rejected,
-        amqp_fcm_unregistered_deletes_token
+        amqp_fcm_unregistered_deletes_token,
+        amqp_summary_disabled_through_rabbitmq
     ].
 
 %% Cases that stub notifier_dispatch (unit level only).
@@ -97,7 +106,11 @@ dispatch_stubbed_cases() ->
         handle_message_dispatches_normalized_chat,
         handle_message_ignores_non_push_events,
         handle_message_rejects_invalid,
-        handle_message_dispatch_errors
+        handle_message_dispatch_errors,
+        amqp_summary_disabled_chat_and_groupchat,
+        amqp_summary_enabled_chat_and_groupchat,
+        amqp_submit_failure_requeues_after_delay_and_recovers,
+        amqp_stale_tags_are_dropped
     ].
 
 %% -------------------------------------------------------------------
@@ -157,7 +170,10 @@ init_per_group(rabbitmq_flow, Config) ->
                 {"MONGOOSEIM_AMQP_QUEUE", binary_to_list(Queue)},
                 {"MONGOOSEIM_AMQP_EXCHANGES", "chat_msg,groupchat_msg"},
                 {"MONGOOSEIM_AMQP_EXCHANGE_TYPE", "topic"},
-                {"MONGOOSEIM_AMQP_ROUTING_KEYS", "#.chat_msg_recv,#.groupchat_msg_recv"}
+                {"MONGOOSEIM_AMQP_ROUTING_KEYS", "#.chat_msg_recv,#.groupchat_msg_recv"},
+                %% These flow tests assert the summary content; the privacy default is
+                %% covered by amqp_summary_disabled_chat_and_groupchat.
+                {"MONGOOSEIM_AMQP_INCLUDE_SUMMARY", "true"}
             ]),
             ?assertEqual(ok, wait_until(fun() -> consumer_ready(Queue) end, 100)),
             [{saved_env, Saved}, {queue, Queue} | Config];
@@ -281,6 +297,7 @@ route_rejects_conflicts(_) ->
                 )
             end,
             [
+                "/v1/:device_id",
                 "/v1/events/:device_id",
                 "/health/:device_id",
                 "/health/sub/:device_id",
@@ -288,7 +305,10 @@ route_rejects_conflicts(_) ->
                 "/v1/tokens/:device_id",
                 "/api-docs/foo/:device_id"
             ]
-        )
+        ),
+        %% A sibling of a reserved prefix that shadows nothing stays valid.
+        set_route("/v3/notification/:device_id"),
+        ?assertMatch({ok, _, _}, notifier_config:notification_http_routes())
     end).
 
 notification_trails_constraints(_) ->
@@ -297,6 +317,11 @@ notification_trails_constraints(_) ->
     ?assertEqual("/v3/notification/:device_id", trails:path_match(DeviceTrail)),
     #{post := CollectionPost} = trails:metadata(CollectionTrail),
     #{post := DevicePost} = trails:metadata(DeviceTrail),
+    %% The collection endpoint documents 503 token_store_unavailable.
+    ?assertMatch(
+        #{<<"503">> := #{description := <<"token_store_unavailable", _/binary>>}},
+        maps:get(responses, CollectionPost)
+    ),
     #{'application/json' := #{schema := CollectionSchema}} = maps:get(
         content, maps:get(requestBody, CollectionPost)
     ),
@@ -392,6 +417,34 @@ parse_rejections(_) ->
     ?assertMatch(
         {error, invalid_payload, _},
         P(<<"t">>, #{<<"service">> => <<"fcm">>, <<"time_to_live">> => -1, <<"data">> => #{}})
+    ),
+    %% Unknown fields are rejected, with a pointer to the documented name.
+    {error, invalid_payload, TtlMsg} =
+        P(<<"t">>, #{<<"service">> => <<"fcm">>, <<"ttl">> => 30, <<"data">> => #{}}),
+    ?assertNotEqual(nomatch, binary:match(TtlMsg, <<"time_to_live">>)),
+    {error, invalid_payload, AlertMsg} =
+        P(<<"t">>, #{
+            <<"service">> => <<"fcm">>, <<"notification">> => #{<<"body">> => <<"x">>}
+        }),
+    ?assertNotEqual(nomatch, binary:match(AlertMsg, <<"alert">>)),
+    ?assertMatch(
+        {error, invalid_payload, _},
+        P(<<"t">>, #{<<"service">> => <<"fcm">>, <<"bogus">> => 1, <<"data">> => #{}})
+    ),
+    %% MongooseIM's native fields stay accepted.
+    ?assertMatch(
+        {ok, #{type := data}},
+        P(<<"t">>, #{
+            <<"service">> => <<"fcm">>,
+            <<"mode">> => <<"prod">>,
+            <<"topic">> => <<"com.example.app">>,
+            <<"mutable_content">> => true,
+            <<"data">> => #{}
+        })
+    ),
+    ?assertMatch(
+        {error, invalid_payload, _},
+        P(<<"t">>, #{<<"service">> => <<"fcm">>, <<"mutable_content">> => <<"yes">>, <<"data">> => #{}})
     ).
 
 outcome_mapping(_) ->
@@ -484,6 +537,59 @@ http_apns_returns_501_without_dispatch(_) ->
     %% Neither FCM nor APNs was called.
     ?assertEqual([], ets:tab2list(calls)).
 
+%% Fields outside the documented schema used to be dropped silently. They are
+%% a 400 now, over the real listener, and nothing reaches a provider.
+http_unknown_fields_return_400_without_delivery(_) ->
+    mock_fcm(fun(_) -> {200, fcm_ok_body()} end),
+    Base = #{<<"service">> => <<"fcm">>, <<"alert">> => #{<<"body">> => <<"Hi">>}},
+    Cases = [
+        {<<"ttl">>, 30, <<"time_to_live">>},
+        {<<"notification">>, #{<<"body">> => <<"x">>}, <<"alert">>},
+        {<<"bogus">>, 1, <<"bogus">>}
+    ],
+    lists:foreach(
+        fun({Key, Val, Hint}) ->
+            {400, Resp} = request(post, "/v3/notification/mim-tok-1", Base#{Key => Val}, auth()),
+            ?assertEqual(<<"invalid_payload">>, maps:get(<<"error">>, Resp)),
+            ?assertNotEqual(nomatch, binary:match(jsx:encode(Resp), Hint))
+        end,
+        Cases
+    ),
+    %% The collection route validates the same schema.
+    Collection = #{
+        <<"service">> => <<"fcm">>,
+        <<"tokens">> => [#{<<"token">> => <<"mim-tok-1">>, <<"platform">> => <<"android">>}],
+        <<"alert">> => #{<<"body">> => <<"Hi">>}
+    },
+    lists:foreach(
+        fun({Key, Val, Hint}) ->
+            {400, Resp} = request(post, "/v3/notification", Collection#{Key => Val}, auth()),
+            %% The collection route reports schema errors as invalid_event.
+            ?assertEqual(<<"invalid_event">>, maps:get(<<"error">>, Resp)),
+            ?assertNotEqual(nomatch, binary:match(jsx:encode(Resp), Hint))
+        end,
+        Cases
+    ),
+    ?assertEqual([], ets:tab2list(calls)).
+
+%% MongooseIM's own optional fields are part of the schema and stay accepted.
+http_native_fields_still_accepted(_) ->
+    mock_fcm(fun(_) -> {200, fcm_ok_body()} end),
+    {200, #{<<"status">> := <<"ok">>}} =
+        request(
+            post,
+            "/v3/notification/mim-tok-9",
+            #{
+                <<"service">> => <<"fcm">>,
+                <<"mode">> => <<"prod">>,
+                <<"topic">> => <<"com.example.app">>,
+                <<"mutable_content">> => true,
+                <<"alert">> => #{<<"body">> => <<"Hi">>}
+            },
+            auth()
+        ),
+    ?assertEqual([<<"mim-tok-9">>], fcm_tokens()).
+
 %% -------------------------------------------------------------------
 %% RabbitMQ group: contract (unit level, notifier_dispatch stubbed)
 %% -------------------------------------------------------------------
@@ -547,7 +653,12 @@ bare_jid_normalization(_) ->
 
 handle_message_dispatches_normalized_chat(_) ->
     Body = chat_payload(<<"Alice@Example.COM/res">>, <<"Bob@Example.COM/phone">>, <<"Hello Bob">>),
-    ?assertEqual(ack, notifier_mongooseim_amqp:handle_message(<<"bob@example.com.chat_msg_recv">>, Body)),
+    ?assertEqual(
+        ack,
+        notifier_mongooseim_amqp:handle_message(
+            <<"bob@example.com.chat_msg_recv">>, Body, #{include_summary => true}
+        )
+    ),
     [{submit, Ev}] = ets:lookup(mim_dispatch_calls, submit),
     ?assertEqual([<<"bob@example.com">>], maps:get(user_ids, Ev)),
     ?assertEqual([fcm], maps:get(providers, Ev)),
@@ -586,6 +697,306 @@ handle_message_dispatch_errors(_) ->
     %% token_store_disabled is rejected so events are not silently dropped.
     meck:expect(notifier_dispatch, submit, fun(_Event) -> {error, token_store_disabled} end),
     ?assertEqual(reject, notifier_mongooseim_amqp:handle_message(Key, Body)).
+
+%% --- privacy: what actually reaches FCM ---------------------------------
+
+-define(CHAT_KEY, <<"bob@example.com.chat_msg_recv">>).
+-define(GROUPCHAT_KEY, <<"room@muc.example.com.groupchat_msg_recv">>).
+
+%% Runs one message through the real consumer logic, then builds the real FCM
+%% v1 message from the event it submitted (notifier_fcm:build_message/2 is what
+%% send/2 encodes and posts), and returns it as the JSON FCM would receive.
+fcm_payload_for(Handle, RoutingKey) ->
+    ets:delete_all_objects(mim_dispatch_calls),
+    Body = chat_payload(<<"Alice@Example.COM/res">>, <<"Bob@Example.COM/phone">>, <<"Secret plan">>),
+    ?assertEqual(ack, Handle(RoutingKey, Body)),
+    [{submit, Ev}] = ets:lookup(mim_dispatch_calls, submit),
+    Target = #{token => <<"fcm-token">>, provider => fcm, platform => <<"android">>, device_id => undefined},
+    {Ev, jsx:decode(jsx:encode(notifier_fcm:build_message(Ev, Target)), [return_maps])}.
+
+amqp_summary_disabled_chat_and_groupchat(_) ->
+    Variants = [
+        {default, fun(K, B) -> notifier_mongooseim_amqp:handle_message(K, B) end},
+        {explicit_false, fun(K, B) ->
+            notifier_mongooseim_amqp:handle_message(K, B, #{include_summary => false})
+        end}
+    ],
+    lists:foreach(
+        fun({Variant, Handle}) ->
+            lists:foreach(
+                fun(Key) ->
+                    {Ev, Fcm} = fcm_payload_for(Handle, Key),
+                    Wire = string:lowercase(jsx:encode(Fcm)),
+                    %% No sender, recipient, message text or JID anywhere in the payload.
+                    lists:foreach(
+                        fun(Needle) ->
+                            ?assertEqual({Variant, Key, nomatch}, {Variant, Key, binary:match(Wire, Needle)})
+                        end,
+                        [<<"alice">>, <<"bob">>, <<"secret plan">>, <<"example.com">>, <<"@">>]
+                    ),
+                    ?assertEqual(
+                        #{<<"title">> => <<"New message">>, <<"body">> => <<"You have a new message">>},
+                        maps:get(<<"notification">>, Fcm)
+                    ),
+                    ?assertEqual(#{}, maps:get(data, Ev)),
+                    Data = maps:get(<<"data">>, Fcm, #{}),
+                    ?assertNot(maps:is_key(<<"from_user_id">>, Data)),
+                    ?assertNot(maps:is_key(<<"to_user_id">>, Data))
+                end,
+                [?CHAT_KEY, ?GROUPCHAT_KEY]
+            )
+        end,
+        Variants
+    ).
+
+amqp_summary_enabled_chat_and_groupchat(_) ->
+    Handle = fun(K, B) -> notifier_mongooseim_amqp:handle_message(K, B, #{include_summary => true}) end,
+    lists:foreach(
+        fun(Key) ->
+            {_Ev, Fcm} = fcm_payload_for(Handle, Key),
+            ?assertMatch(
+                #{<<"title">> := <<"alice@example.com">>, <<"body">> := <<"Secret plan">>},
+                maps:get(<<"notification">>, Fcm)
+            ),
+            ?assertMatch(
+                #{<<"from_user_id">> := <<"alice@example.com">>, <<"to_user_id">> := <<"bob@example.com">>},
+                maps:get(<<"data">>, Fcm)
+            )
+        end,
+        [?CHAT_KEY, ?GROUPCHAT_KEY]
+    ).
+
+%% --- consumer lifecycle, driven through the `ops' seam (no broker) --------
+
+amqp_failed_subscribe_closes_channel(_) ->
+    check_failed_attempt_closes_channel(subscribe).
+
+amqp_failed_setup_call_closes_channel(_) ->
+    check_failed_attempt_closes_channel(qos).
+
+%% The first attempt fails after the channel was opened (and linked). The
+%% channel must be closed and unlinked, the consumer must stay alive, and the
+%% retry must work on a fresh channel.
+check_failed_attempt_closes_channel(FailStep) ->
+    Consumer = {Pid, _} = start_consumer(#{}, FailStep),
+    try
+        {opened, 1, Ch1} = await_fake(fun
+            ({opened, 1, _}) -> true;
+            (_) -> false
+        end),
+        {closed, Ch1} = await_fake(fun(X) -> X =:= {closed, Ch1} end),
+        {links, Links1} = process_info(Pid, links),
+        ?assertNot(lists:member(Ch1, Links1)),
+        ?assert(is_process_alive(Pid)),
+        {subscribed, Ch2, _} = await_subscribed(),
+        ?assertNotEqual(Ch1, Ch2),
+        {links, Links2} = process_info(Pid, links),
+        ?assert(lists:member(Ch2, Links2)),
+        ?assertNot(lists:member(Ch1, Links2))
+    after
+        stop_consumer(Consumer)
+    end.
+
+amqp_submit_failure_requeues_after_delay_and_recovers(_) ->
+    Calls = atomics:new(1, []),
+    meck:expect(notifier_dispatch, submit, fun(Event) ->
+        ets:insert(mim_dispatch_calls, {submit, Event}),
+        case atomics:add_get(Calls, 1, 1) of
+            1 -> error(token_store_down);
+            _ -> {ok, #{id => maps:get(id, Event), targets => 1}}
+        end
+    end),
+    Delay = 500,
+    %% include_summary in the consumer config must reach the message handler.
+    Consumer = {Pid, _} = start_consumer(#{requeue_delay_ms => Delay, include_summary => true}, none),
+    try
+        {subscribed, Ch, CTag} = await_subscribed(),
+        Body = chat_payload(<<"alice@example.com">>, <<"bob@example.com">>, <<"Hello">>),
+        T0 = erlang:monotonic_time(millisecond),
+        deliver(Pid, CTag, 7, Body),
+        %% The first cast is the delayed requeue: no early ack or reject before it.
+        {cast, Ch, Requeue} = await_cast(),
+        Elapsed = erlang:monotonic_time(millisecond) - T0,
+        ?assertEqual(#'basic.reject'{delivery_tag = 7, requeue = true}, Requeue),
+        ?assert(Elapsed >= Delay),
+        ?assert(is_process_alive(Pid)),
+        %% The broker redelivers it; the delivery path works again.
+        deliver(Pid, CTag, 8, Body),
+        {cast, Ch, Ack} = await_cast(),
+        ?assertEqual(#'basic.ack'{delivery_tag = 8}, Ack),
+        ?assertEqual([], [C || {cast, _, _} = C <- drain_fake()]),
+        ?assert(is_process_alive(Pid)),
+        Submits = [E || {submit, E} <- ets:lookup(mim_dispatch_calls, submit)],
+        ?assertEqual(2, length(Submits)),
+        lists:foreach(
+            fun(E) ->
+                ?assertMatch(#{notification := #{title := <<"alice@example.com">>}}, E)
+            end,
+            Submits
+        )
+    after
+        stop_consumer(Consumer)
+    end.
+
+amqp_stale_tags_are_dropped(_) ->
+    Calls = atomics:new(1, []),
+    meck:expect(notifier_dispatch, submit, fun(Event) ->
+        ets:insert(mim_dispatch_calls, {submit, Event}),
+        case atomics:add_get(Calls, 1, 1) of
+            1 -> error(token_store_down);
+            _ -> {ok, #{id => maps:get(id, Event), targets => 1}}
+        end
+    end),
+    Consumer = {Pid, _} = start_consumer(#{requeue_delay_ms => 300}, none),
+    try
+        {subscribed, Ch1, CTag1} = await_subscribed(),
+        Body = chat_payload(<<"alice@example.com">>, <<"bob@example.com">>, <<"Hello">>),
+        %% Fails, so a requeue for (CTag1, 7) is scheduled.
+        deliver(Pid, CTag1, 7, Body),
+        ?assertEqual(
+            ok, wait_until(fun() -> length(ets:lookup(mim_dispatch_calls, submit)) =:= 1 end)
+        ),
+        %% The channel dies; the consumer resubscribes with a new consumer tag
+        %% (the retry is 1 s away, so the 300 ms timer fires first).
+        exit(Ch1, kill),
+        {subscribed, Ch2, CTag2} = await_subscribed(),
+        ?assertNotEqual(CTag1, CTag2),
+        ?assertNotEqual(Ch1, Ch2),
+        %% A requeue and a delivery of the old subscription, now that a new
+        %% channel is live: neither may touch it.
+        Pid ! {requeue, CTag1, 7},
+        deliver(Pid, CTag1, 9, Body),
+        %% Sentinel: the consumer is FIFO, so once this is acked the stale
+        %% messages above have been handled.
+        deliver(Pid, CTag2, 10, Body),
+        {cast, Ch2, #'basic.ack'{delivery_tag = 10}} = await_cast(),
+        ?assertEqual([], [C || {cast, _, _} = C <- drain_fake()]),
+        ?assertEqual(2, length(ets:lookup(mim_dispatch_calls, submit))),
+        ?assert(is_process_alive(Pid))
+    after
+        stop_consumer(Consumer)
+    end.
+
+%% Fake AMQP client: every call is reported to the test process as {fake, _}.
+%% FailStep (qos | subscribe | none) makes that step exit on the first channel.
+start_consumer(CfgExtra, FailStep) ->
+    Conn = spawn(fun() ->
+        receive
+            stop -> ok
+        end
+    end),
+    Attempts = atomics:new(1, []),
+    Cfg = maps:merge(
+        #{
+            queue => <<"mim.contract">>,
+            exchanges => [<<"chat_msg">>],
+            exchange_type => <<"topic">>,
+            routing_keys => [<<"#.chat_msg_recv">>],
+            requeue_delay_ms => 300,
+            include_summary => false,
+            ops => fake_ops(self(), Conn, Attempts, FailStep)
+        },
+        CfgExtra
+    ),
+    {ok, Pid} = notifier_mongooseim_amqp:start_link(Cfg),
+    {Pid, Conn}.
+
+stop_consumer({Pid, Conn}) ->
+    try
+        gen_server:stop(Pid)
+    catch
+        _:_ -> ok
+    end,
+    Conn ! stop,
+    ok.
+
+fake_ops(Parent, Conn, Attempts, FailStep) ->
+    Send = fun(X) -> Parent ! {fake, X} end,
+    #{
+        get_connection => fun() -> {ok, Conn} end,
+        open_channel => fun(_) ->
+            N = atomics:add_get(Attempts, 1, 1),
+            Ch = spawn(fun() ->
+                receive
+                    stop -> ok
+                end
+            end),
+            Send({opened, N, Ch}),
+            {ok, Ch}
+        end,
+        call => fun
+            (_, #'basic.qos'{}) ->
+                fail_step(FailStep, qos, Attempts),
+                #'basic.qos_ok'{};
+            (_, #'queue.declare'{}) ->
+                #'queue.declare_ok'{};
+            (_, #'exchange.declare'{}) ->
+                #'exchange.declare_ok'{};
+            (_, #'queue.bind'{}) ->
+                #'queue.bind_ok'{}
+        end,
+        subscribe => fun(Ch, #'basic.consume'{consumer_tag = CTag}, _) ->
+            fail_step(FailStep, subscribe, Attempts),
+            Send({subscribed, Ch, CTag}),
+            #'basic.consume_ok'{consumer_tag = CTag}
+        end,
+        cast => fun(Ch, Method) ->
+            Send({cast, Ch, Method}),
+            ok
+        end,
+        close => fun(Ch) ->
+            Send({closed, Ch}),
+            Ch ! stop,
+            ok
+        end
+    }.
+
+fail_step(Step, Step, Attempts) ->
+    case atomics:get(Attempts, 1) of
+        1 -> exit({fake_failure, Step});
+        _ -> ok
+    end;
+fail_step(_, _, _) ->
+    ok.
+
+await_fake(Pred) ->
+    receive
+        {fake, X} ->
+            case Pred(X) of
+                true -> X;
+                false -> await_fake(Pred)
+            end
+    after 5000 ->
+        ct:fail({timeout_waiting_for_consumer, process_info(self(), messages)})
+    end.
+
+await_subscribed() ->
+    await_fake(fun
+        ({subscribed, _, _}) -> true;
+        (_) -> false
+    end).
+
+await_cast() ->
+    await_fake(fun
+        ({cast, _, _}) -> true;
+        (_) -> false
+    end).
+
+drain_fake() ->
+    receive
+        {fake, X} -> [X | drain_fake()]
+    after 0 -> []
+    end.
+
+deliver(Pid, CTag, Tag, Body) ->
+    Pid !
+        {
+            #'basic.deliver'{
+                consumer_tag = CTag, delivery_tag = Tag, routing_key = ?CHAT_KEY
+            },
+            #amqp_msg{payload = Body}
+        },
+    ok.
 
 %% -------------------------------------------------------------------
 %% RabbitMQ group: native mod_event_pusher_rabbit messages, real broker,
@@ -725,6 +1136,46 @@ amqp_fcm_unregistered_deletes_token(_) ->
     publish(<<"chat_msg">>, Key, chat_payload(Alice, Bob, <<"After delete">>)),
     Sentinel = sentinel(),
     ?assertEqual([Sentinel], fcm_tokens()).
+
+%% Privacy off (the default) through the real broker, PostgreSQL and FCM seam:
+%% neither chat nor groupchat content, sender or recipient reaches the payload.
+%% The group boots with the summary on, so restart the app with it off; this is
+%% the last case of the group and end_per_group restores the environment.
+amqp_summary_disabled_through_rabbitmq(Config) ->
+    Queue = ?config(queue, Config),
+    _ = application:stop(erlang_notifier),
+    _ = application:unload(erlang_notifier),
+    true = os:putenv("MONGOOSEIM_AMQP_INCLUDE_SUMMARY", "false"),
+    {ok, _} = application:ensure_all_started(erlang_notifier),
+    ?assertEqual(ok, wait_until(fun() -> consumer_ready(Queue) end, 100)),
+    mock_fcm(fun(_) -> {200, fcm_ok_body()} end),
+    Alice = new_user(<<"alice">>),
+    Bob = new_user(<<"bob">>),
+    Token = new_token(),
+    ok = register_token(Bob, Token),
+    Body = chat_payload(<<Alice/binary, "/res">>, <<Bob/binary, "/phone">>, <<"Secret plan">>),
+    publish(<<"chat_msg">>, <<Bob/binary, ".chat_msg_recv">>, Body),
+    publish(<<"groupchat_msg">>, <<"room@muc.", ?DOMAIN, ".groupchat_msg_recv">>, Body),
+    ?assertEqual(ok, wait_until(fun() -> length(fcm_messages()) =:= 2 end)),
+    lists:foreach(
+        fun(Msg) ->
+            ?assertEqual(Token, maps:get(<<"token">>, Msg)),
+            ?assertEqual(
+                #{<<"title">> => <<"New message">>, <<"body">> => <<"You have a new message">>},
+                maps:get(<<"notification">>, Msg)
+            ),
+            Data = maps:get(<<"data">>, Msg, #{}),
+            ?assertNot(maps:is_key(<<"from_user_id">>, Data)),
+            ?assertNot(maps:is_key(<<"to_user_id">>, Data)),
+            Wire = string:lowercase(jsx:encode(Msg)),
+            lists:foreach(
+                fun(Needle) -> ?assertEqual(nomatch, binary:match(Wire, Needle)) end,
+                [<<"alice">>, <<"bob">>, <<"secret plan">>, <<"example.com">>, <<"@">>]
+            )
+        end,
+        fcm_messages()
+    ),
+    ?assertEqual(ok, wait_until(fun() -> queue_empty(Queue) end)).
 
 %% -------------------------------------------------------------------
 %% Helpers

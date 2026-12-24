@@ -40,7 +40,7 @@
 
 Boot order is strictly sequenced so no ingress accepts traffic before its dependencies are ready:
 
-1. `notifier_config:load/0`: Loads all 52 settings from OS env > `sys.config` > defaults.
+1. `notifier_config:load/0`: Loads all 53 settings from OS env > `sys.config` > defaults.
 2. Pre-flight config validation (fails boot immediately on invalid config):
    - `MONGOOSEIM_HTTP_ROUTE` (when `API_ENABLED=true`).
    - `MONGOOSEIM_AMQP_*` (when `AMQP_ENABLED=true`).
@@ -89,10 +89,10 @@ All ingresses normalize payloads via `notifier_event:parse/1` into a common `eve
 - `exclude_device_ids`: List of `device_id` strings to skip during `user_ids` expansion.
 
 ### Target Resolution & Deduplication (`notifier_dispatch:resolve_targets/1`)
-1. If `TOKEN_STORE=postgres`, queries `notifier_token_store:list(UserId, Providers)` for each user in `user_ids`.
+1. If `TOKEN_STORE=postgres`, queries `notifier_token_store:lookup(UserId, Providers)` for each user in `user_ids`. It returns `{ok, Targets}` or `{error, Reason}`, and the first failure fails the whole event.
 2. Filters out any stored target whose `device_id` is in `exclude_device_ids`.
 3. Concatenates explicit `tokens ++ Kept` and deduplicates by `{Provider, Token}` while preserving order.
-4. Returns `{error, token_store_disabled}` if `user_ids` were given with `TOKEN_STORE=none` and no explicit `tokens`, or `{error, no_targets}` if the resolved list is empty.
+4. Returns `{error, token_store_disabled}` if `user_ids` were given with `TOKEN_STORE=none` and no explicit `tokens`, or `{error, no_targets}` if the token store answered and the resolved list is empty. If the token store itself fails (database error, timeout), it returns `{error, token_store_unavailable}`, never `no_targets`: callers must retry or report 503, not drop the event.
 
 ### Sync vs Async Delivery & Bookkeeping
 - **Asynchronous (`submit/1`)**: Enqueues each target via `notifier_pool:enqueue/2` (`wpool:cast`) and returns immediately with `{ok, #{id, targets}}`.
@@ -107,7 +107,7 @@ All ingresses normalize payloads via `notifier_event:parse/1` into a common `eve
 | Module | Responsibility |
 | :--- | :--- |
 | `erlang_notifier_app` | Boot sequencing, pre-flight config checks, Cowboy listener lifecycle |
-| `notifier_config` | Loads 52 settings (`OS env > sys.config > default`), validates XMPP & MongooseIM config |
+| `notifier_config` | Loads 53 settings (`OS env > sys.config > default`), validates XMPP & MongooseIM config |
 | `notifier_event` | Parses and validates REST/AMQP payloads into `event()` |
 | `notifier_dispatch` | Resolves targets, deduplicates, runs async/sync dispatch, updates token store |
 | `notifier_pool` | Starts and routes work to `notifier_fcm_pool` and `notifier_apns_pool` |

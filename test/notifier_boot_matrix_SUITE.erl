@@ -89,7 +89,8 @@
     mongooseim_amqp_queue,
     mongooseim_amqp_exchanges,
     mongooseim_amqp_exchange_type,
-    mongooseim_amqp_routing_keys
+    mongooseim_amqp_routing_keys,
+    mongooseim_amqp_include_summary
 ]).
 %% Settings whose OS variable is not the upper-cased key (pg_* -> POSTGRES_*).
 -define(EXTRA_VARS, [

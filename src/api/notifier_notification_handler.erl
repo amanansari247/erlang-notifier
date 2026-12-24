@@ -184,6 +184,10 @@ trails() ->
                 <<"401">> => #{description => <<"Missing or invalid API key">>},
                 <<"404">> => #{description => <<"No registered device for the recipients">>},
                 <<"409">> => #{description => <<"user_id / user_ids sent while TOKEN_STORE=none">>},
+                <<"503">> => #{
+                    description =>
+                        <<"token_store_unavailable: the token store (PostgreSQL) failed, so the recipients are unknown and nothing was sent; retry later">>
+                },
                 <<"501">> => #{description => <<"Unsupported provider (standard APNs)">>}
             }
         }
@@ -349,6 +353,8 @@ deliver_device_sync(#{id := Id} = Event, Req) ->
                 token => <<"***">>
             }),
             notifier_api:error_reply(Status, Code, Msg, Req);
+        {error, token_store_unavailable} ->
+            no_targets(token_store_unavailable, Req);
         {error, Reason} ->
             ?LOG_WARNING(#{what => notification_device_dispatch_error, event_id => Id, reason => Reason}),
             notifier_api:error_reply(500, internal_error, <<"dispatch failed">>, Req)
@@ -369,6 +375,8 @@ no_targets(token_store_disabled, Req) ->
         <<"user_ids need TOKEN_STORE=postgres; send explicit tokens instead">>,
         Req
     );
+no_targets(token_store_unavailable, Req) ->
+    notifier_api:error_reply(503, token_store_unavailable, <<"token store unavailable; retry later">>, Req);
 no_targets(no_targets, Req) ->
     notifier_api:error_reply(404, no_targets, <<"no registered device for the given recipients">>, Req).
 
@@ -383,6 +391,7 @@ is_sync(Req) ->
 %% -------------------------------------------------------------------
 
 do_normalize(DeviceId, Json) ->
+    ok = validate_known_keys(Json),
     ok = validate_native_options(Json),
     Service = parse_service(DeviceId, maps:get(<<"service">>, Json, null)),
     {Notification, AlertData} = parse_alert(maps:get(<<"alert">>, Json, null)),
@@ -411,6 +420,55 @@ do_normalize(DeviceId, Json) ->
     M3 = maybe_put(<<"providers">>, Providers, M2),
     M4 = copy_recipient_fields(DeviceId, Json, M3),
     copy_common_fields(Json, M4).
+
+%% Every field the documented schema (and MongooseIM's native payload)
+%% knows. Anything else used to be dropped silently, e.g. `ttl' or
+%% `notification' sent instead of `time_to_live' / `alert', so the sender
+%% believed it had set something. The device route keeps the recipient
+%% keys here so its own, more specific error for them still applies.
+-define(KNOWN_KEYS, [
+    <<"service">>,
+    <<"id">>,
+    <<"type">>,
+    <<"alert">>,
+    <<"data">>,
+    <<"priority">>,
+    <<"time_to_live">>,
+    <<"collapse_key">>,
+    <<"providers">>,
+    <<"mode">>,
+    <<"topic">>,
+    <<"mutable_content">>,
+    <<"user_id">>,
+    <<"user_ids">>,
+    <<"tokens">>,
+    <<"exclude_device_ids">>
+]).
+
+validate_known_keys(Json) ->
+    case [K || K <- maps:keys(Json), not lists:member(K, ?KNOWN_KEYS)] of
+        [] ->
+            ok;
+        Unknown ->
+            Shown = [key_hint(K) || K <- lists:sublist(lists:sort(Unknown), 5)],
+            reject(
+                invalid_payload,
+                iolist_to_binary([<<"unsupported field(s): ">>, lists:join(<<", ">>, Shown)])
+            )
+    end.
+
+key_hint(<<"ttl">>) -> <<"ttl (use time_to_live)">>;
+key_hint(<<"notification">>) -> <<"notification (use alert)">>;
+key_hint(K) when byte_size(K) =< 64 -> K;
+key_hint(K) -> <<(utf8_prefix(K, 64))/binary, "...">>.
+
+%% At most N bytes, never ending inside a multi-byte character.
+utf8_prefix(K, N) ->
+    case unicode:characters_to_binary(binary:part(K, 0, N), utf8, utf8) of
+        B when is_binary(B) -> B;
+        {incomplete, B, _} -> B;
+        {error, B, _} -> B
+    end.
 
 validate_native_options(Json) ->
     case maps:get(<<"mode">>, Json, null) of

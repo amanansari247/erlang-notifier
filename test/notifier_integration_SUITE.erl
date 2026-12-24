@@ -30,7 +30,11 @@ groups() ->
             unregister_token,
             migrations_are_idempotent
         ]},
-        {amqp, [sequence], [amqp_event_is_consumed_and_delivered, amqp_invalid_event_is_rejected]}
+        {amqp, [sequence], [
+            amqp_event_is_consumed_and_delivered,
+            amqp_invalid_event_is_rejected,
+            amqp_batch_retry_never_duplicates
+        ]}
     ].
 
 init_per_group(postgres, Config) ->
@@ -181,6 +185,48 @@ amqp_invalid_event_is_rejected(Config) ->
     publish(Config, jsx:encode(#{type => data, tokens => [#{token => <<"after-bad">>}]})),
     %% The consumer survived the bad message and keeps consuming.
     ok = wait_until(fun() -> ets:lookup(sent, <<"after-bad">>) =/= [] end).
+
+%% A token store failure on one event of a JSON-array message requeues the
+%% whole message through real RabbitMQ with nothing delivered; after the store
+%% recovers, the redelivery delivers every event exactly once.
+amqp_batch_retry_never_duplicates(Config) ->
+    ok = wait_until(fun notifier_amqp_conn:connected/0),
+    timer:sleep(500),
+    meck:new(notifier_token_store, [passthrough]),
+    meck:expect(notifier_token_store, enabled, fun() -> true end),
+    meck:expect(notifier_token_store, mark_success, fun(_) -> ok end),
+    meck:expect(notifier_token_store, lookup, fun
+        (<<"u-ok">>, _) -> {ok, [#{token => <<"stored-1">>, provider => fcm}]};
+        (<<"u-down">>, _) -> {error, db_down}
+    end),
+    try
+        publish(
+            Config,
+            jsx:encode([
+                #{type => data, tokens => [#{token => <<"direct-1">>}]},
+                #{type => data, user_id => <<"u-ok">>},
+                #{type => data, user_id => <<"u-down">>}
+            ])
+        ),
+        ok = wait_until(fun() ->
+            meck:num_calls(notifier_token_store, lookup, [<<"u-down">>, '_']) >= 1
+        end),
+        %% Failed attempt: nothing was delivered, not even the events that resolved.
+        ?assertEqual([], ets:tab2list(sent)),
+        meck:expect(notifier_token_store, lookup, fun
+            (<<"u-ok">>, _) -> {ok, [#{token => <<"stored-1">>, provider => fcm}]};
+            (<<"u-down">>, _) -> {ok, [#{token => <<"stored-2">>, provider => fcm}]}
+        end),
+        %% The consumer requeues after a delay (default 5 s), then redelivers.
+        ok = wait_until(fun() -> length(ets:tab2list(sent)) >= 3 end, 200),
+        timer:sleep(500),
+        ?assertEqual(
+            [<<"direct-1">>, <<"stored-1">>, <<"stored-2">>],
+            lists:sort([T || {T} <- ets:tab2list(sent)])
+        )
+    after
+        meck:unload(notifier_token_store)
+    end.
 
 %% -------------------------------------------------------------------
 

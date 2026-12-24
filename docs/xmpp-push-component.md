@@ -70,7 +70,7 @@ All settings are OS environment variables (or the lowercase key in
 | `XMPP_COMPONENT_DOMAIN` | (empty) | required, bare domain | The component's domain (e.g. `push.example.com`); lowercased. Publishes addressed elsewhere get `cancel/item-not-found`. |
 | `XMPP_COMPONENT_SECRET` | (empty) | required, non-empty | Shared secret of the component listener. Never logged. |
 | `XMPP_COMPONENT_ALLOWED_FROM` | (empty) | required, comma-separated bare domains | Exact sender allow-list: the XMPP server domains allowed to publish (e.g. `localhost`). Lowercased; no `@`, `/` or wildcards. |
-| `XMPP_COMPONENT_MAX_INFLIGHT` | `100` | 1..10000 | Max concurrent deliveries; excess publishes get `wait/resource-constraint` at once. |
+| `XMPP_COMPONENT_MAX_INFLIGHT` | `100` | 1..10000 | Max concurrent deliveries; excess publishes get `wait/resource-constraint` at once. The limit counts the live children of `notifier_xmpp_workers`, so workers that outlive a component restart still count against it. |
 | `XMPP_COMPONENT_DELIVERY_TIMEOUT_MS` | `20000` | 1000..120000 | Reply deadline per publish; after it the IQ is answered `wait/remote-server-timeout`. |
 | `XMPP_COMPONENT_MAX_STANZA_BYTES` | `65536` | 1024..1048576 | Largest accepted stanza; larger input closes the stream with `policy-violation`. |
 | `XMPP_COMPONENT_RECONNECT_MIN_MS` | `1000` | 100..3600000 | Initial reconnect delay. |
@@ -300,6 +300,7 @@ that push afterwards, and its late result is discarded.
 - `/health` has `components.xmpp`: `disabled`, `connected`, `connecting`
   (handshake in progress), `disconnected` (reconnecting), `restarting` (keeper
   waiting after a crash) or `down`.
+- `notifier_xmpp_inflight` is the live worker count. After a component crash the keeper resets it to 0, the restarted component recounts the surviving workers at once, and a refresh every second lowers it as they finish. In that first second the gauge can briefly read below the true worker count; the `max_inflight` limit itself always uses the live count.
 - Metrics: `notifier_xmpp_connected` (gauge), `notifier_xmpp_inflight` (gauge),
   `notifier_xmpp_stanzas_total{result}` and
   `notifier_xmpp_component_restarts_total`.

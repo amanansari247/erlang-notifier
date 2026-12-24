@@ -6,6 +6,16 @@ uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+- **Route collision**: `MONGOOSEIM_HTTP_ROUTE` is rejected at boot when its prefix is the parent of a reserved route (for example `/v1/:device_id` shadowing `/v1/tokens`).
+- **AMQP requeue**: each MongooseIM consumer subscription has a unique consumer tag, so stale acks, retries and requeues are dropped. Only submit failures (token store or pool) are requeued, after a delay; other failures are rejected.
+- **Strict HTTP validation**: `POST /v3/notification` and `/v3/notification/:device_id` reject unknown keys with `400` and trigger no delivery. `ttl` and `notification` return hints for `time_to_live` and `alert`; `mode`, `topic` and `mutable_content` are still accepted.
+- **AMQP subscribe failure**: a failed subscribe now closes and unlinks its channel instead of leaking it.
+- **XMPP in-flight limit**: `XMPP_COMPONENT_MAX_INFLIGHT` and the `notifier_xmpp_inflight` gauge count the live workers, so workers that survive a component restart are still counted, and the gauge recovers as they finish.
+- **Privacy**: new `MONGOOSEIM_AMQP_INCLUDE_SUMMARY` (default `false`) controls whether message content reaches FCM, including the `data` payload, for chat and groupchat events.
+- **Token store failures**: a PostgreSQL error while resolving recipients is `token_store_unavailable` (HTTP `503`, including `?sync=true`), no longer `no_targets`. The generic RabbitMQ consumer requeues such a message after 5 s instead of acking it. For array bodies, all events are resolved before any delivery is enqueued, so a retry does not duplicate notifications.
+- **XMPP in-flight gauge**: the keeper refreshes `notifier_xmpp_inflight` during the restart backoff while workers finish.
+
 ### Added
 - **ejabberd integration**: an optional XEP-0114 external component that handles XEP-0357 push
   publishes from ejabberd and delivers them through the shared dispatch pipeline. Enabled with

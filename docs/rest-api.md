@@ -57,9 +57,10 @@ curl -i -X POST 'http://localhost:8080/v3/notification?sync=true' \
 ```
 - **200 OK (sync)**: `{"id":"...","success":true,"results":[{"token":"...","provider":"fcm","status":"ok"}]}`
 - **202 Accepted (async)**: `{"id":"...","targets":1}`
-- **400 Bad Request**: Invalid JSON or event (`invalid_request` / `invalid_event`).
+- **400 Bad Request**: Invalid JSON or event (`invalid_request` / `invalid_event`). Validation is strict: unknown top-level keys are rejected, and nothing is delivered. Common mistakes return a hint: `ttl` (use `time_to_live`) and `notification` (use `alert`).
 - **401 Unauthorized**: Missing/invalid `API_KEY`.
-- **404 Not Found**: `no_targets` (no registered device for `user_ids`).
+- **404 Not Found**: `no_targets` (the token store answered and no registered device matches `user_ids`).
+- **503 Service Unavailable**: `token_store_unavailable` (the token store, e.g. PostgreSQL, failed, so the recipients are unknown; nothing was sent). Retry later. This is distinct from `no_targets` and applies to `?sync=true` and async requests alike.
 - **409 Conflict**: `token_store_disabled` (`user_id`/`user_ids` sent while `TOKEN_STORE=none`).
 - **501 Not Implemented**: `unsupported_provider` (`service: "apns"`).
 
@@ -89,7 +90,7 @@ curl -i -X POST 'http://localhost:8081/v3/notification/YOUR_FCM_TOKEN' \
   }'
 ```
 - **200 OK**: `{"id":"...","status":"ok"}`
-- **400**: Invalid JSON/payload (`invalid_request` / `invalid_payload`).
+- **400**: Invalid JSON/payload (`invalid_request` / `invalid_payload`). Unknown keys are rejected with the offending key named, and no delivery is attempted. `ttl` and `notification` return a hint (use `time_to_live` and `alert`). `mode`, `topic` and `mutable_content` stay accepted.
 - **410**: Permanently dead token (`UNREGISTERED` or token `INVALID_ARGUMENT`) — MongooseIM removes the subscription.
 - **429**: Provider rate limited (subscription preserved).
 - **501**: `service: "apns"` (`unsupported_provider`, non-410 so subscription is preserved).

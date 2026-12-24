@@ -27,6 +27,11 @@
 %%% provider answers, and killing it could skip that. An overdue worker
 %%% keeps its `max_inflight' slot until it ends by itself; it is bounded
 %%% by the provider HTTP timeout and the token-store pool timeout.
+%%% `max_inflight' and the `notifier_xmpp_inflight' gauge count the live
+%%% children of `notifier_xmpp_workers', not this process's own job map:
+%%% workers outlive a component restart, so after one the new process
+%%% still sees (and is limited by) the survivors, and a periodic refresh
+%%% (`inflight_refresh_ms', default 1000) lowers the gauge as they end.
 %%% @end
 -module(notifier_xmpp_component).
 -behaviour(gen_server).
@@ -90,9 +95,13 @@ info() ->
 init(Cfg) ->
     process_flag(trap_exit, true),
     notifier_metrics:xmpp_connected(false),
-    notifier_metrics:xmpp_inflight(0),
     self() ! connect,
-    {ok, #st{cfg = Cfg, backoff = maps:get(reconnect_min_ms, Cfg)}}.
+    S = #st{cfg = Cfg, backoff = maps:get(reconnect_min_ms, Cfg)},
+    %% Workers of a previous component process may still be running (they
+    %% are siblings, not children): count them, do not assume zero.
+    _ = inflight(S),
+    schedule_inflight_tick(Cfg),
+    {ok, S}.
 
 %% gen_server error reports and sys:get_status/1 (not sys:get_state/1,
 %% which returns the raw state): no secret, no parser buffer (partial
@@ -145,8 +154,8 @@ handle_call(status, _From, #st{phase = Phase} = S) ->
             disconnected -> disconnected
         end,
     {reply, Status, S};
-handle_call(info, _From, #st{phase = Phase, gen = Gen, jobs = Jobs} = S) ->
-    {reply, #{phase => Phase, generation => Gen, inflight => map_size(Jobs)}, S};
+handle_call(info, _From, #st{phase = Phase, gen = Gen} = S) ->
+    {reply, #{phase => Phase, generation => Gen, inflight => active_workers(S)}, S};
 handle_call(_, _From, S) ->
     {reply, {error, unknown_call}, S}.
 
@@ -233,6 +242,12 @@ handle_info_({'DOWN', MRef, process, _Pid, Reason}, #st{jobs = Jobs} = S) ->
         [] ->
             {noreply, S}
     end;
+handle_info_(inflight_tick, #st{cfg = Cfg} = S) ->
+    %% Results of workers started by an earlier component process go to
+    %% that dead process, so nothing here ever hears of them finishing:
+    %% re-reading the worker count is what lets the gauge fall again.
+    schedule_inflight_tick(Cfg),
+    {noreply, inflight(S)};
 handle_info_(_Other, S) ->
     {noreply, S}.
 
@@ -370,8 +385,8 @@ stanza(El, #st{cfg = Cfg} = S) ->
             start_job(Job, S)
     end.
 
-start_job(#{iq := Iq} = Job, #st{cfg = Cfg, jobs = Jobs} = S) ->
-    case map_size(Jobs) >= maps:get(max_inflight, Cfg) of
+start_job(#{iq := Iq} = Job, #st{cfg = Cfg} = S) ->
+    case active_workers(S) >= maps:get(max_inflight, Cfg) of
         true ->
             ?LOG_WARNING(#{what => xmpp_publish_rejected, reason => overloaded}),
             reply(notifier_xmpp_push:outcome_reply(overloaded, Iq), S);
@@ -451,9 +466,24 @@ reply({Reply, Label}, S) ->
     notifier_metrics:xmpp_stanza(Label),
     send(S, notifier_xmpp_xml:encode(Reply)).
 
-inflight(#st{jobs = Jobs} = S) ->
-    notifier_metrics:xmpp_inflight(map_size(Jobs)),
+inflight(S) ->
+    notifier_metrics:xmpp_inflight(active_workers(S)),
     S.
+
+%% Deliveries really running: the live children of the workers supervisor.
+%% Unlike `jobs' this survives a component restart, when surviving workers
+%% are no longer tracked here but still hold a provider connection and a
+%% token-store slot. With no workers supervisor the tracked jobs are the
+%% best answer there is.
+active_workers(#st{jobs = Jobs}) ->
+    try
+        proplists:get_value(active, supervisor:count_children(notifier_xmpp_workers), 0)
+    catch
+        _:_ -> map_size(Jobs)
+    end.
+
+schedule_inflight_tick(Cfg) ->
+    erlang:send_after(maps:get(inflight_refresh_ms, Cfg, 1000), self(), inflight_tick).
 
 %% -------------------------------------------------------------------
 

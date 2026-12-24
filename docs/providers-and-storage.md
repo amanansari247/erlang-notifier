@@ -92,4 +92,5 @@ export AMQP_DECLARE=true
 - **Acknowledgements**:
   - Valid events are dispatched asynchronously and `basic.ack`-ed. Note: `basic.ack` only confirms that the message was valid and accepted for async dispatch—it does **not** prove physical device delivery.
   - Malformed JSON or invalid event schemas are rejected with `basic.reject` (`requeue=false`), routing to a dead-letter exchange if configured on your broker.
+  - If the token store (PostgreSQL) fails while resolving recipients, the message is not acked: it is requeued with `basic.reject` (`requeue=true`) after 5 seconds. For a JSON array body, every event is resolved first and deliveries are enqueued only if all of them resolved, so a retry never duplicates notifications from the same message. A user with no registered tokens is still acked (`no_targets`).
 - **Reconnects**: `notifier_amqp_conn` reconnects automatically with exponential backoff.

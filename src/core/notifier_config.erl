@@ -99,7 +99,8 @@
     {mongooseim_amqp_exchange_type, "MONGOOSEIM_AMQP_EXCHANGE_TYPE", bin, <<"topic">>},
     {mongooseim_amqp_routing_keys, "MONGOOSEIM_AMQP_ROUTING_KEYS", bin_list, [
         <<"#.chat_msg_recv">>, <<"#.groupchat_msg_recv">>
-    ]}
+    ]},
+    {mongooseim_amqp_include_summary, "MONGOOSEIM_AMQP_INCLUDE_SUMMARY", bool, false}
 ]).
 
 %% @doc Copy every setting from the OS environment into the app env.
@@ -216,6 +217,7 @@ notification_http_routes() ->
 validate_notification_route([$/ | _] = Route) ->
     Reserved = ["/", "/v1/events", "/v1/tokens", "/health", "/metrics", "/api-docs", "/api-docs/[...]"],
     ReservedPrefixes = ["/v1/events/", "/v1/tokens/", "/health/", "/metrics/", "/api-docs/"],
+    ReservedConcrete = ["/v1/events", "/v1/tokens", "/health", "/metrics", "/api-docs"],
     Suffix = "/:device_id",
     HasBadChars =
         lists:any(
@@ -253,10 +255,17 @@ validate_notification_route([$/ | _] = Route) ->
         fun(Path) ->
             lists:any(fun(P) -> lists:prefix(P, Path) end, ReservedPrefixes)
         end,
+    %% `:device_id' matches any single segment, so `<Prefix>/:device_id' also
+    %% matches every concrete reserved route one level below Prefix
+    %% (`/v1/:device_id' would match `/v1/tokens' and `/v1/events').
+    ReservedParents = lists:usort([reserved_parent(R) || R <- ReservedConcrete]),
     Conflicts =
         lists:member(Route, Reserved) orelse
             MatchesReservedPrefix(Route) orelse
-            (EndsWithBinding andalso (lists:member(Prefix, Reserved) orelse MatchesReservedPrefix(Prefix))),
+            (EndsWithBinding andalso
+                (lists:member(Prefix, Reserved) orelse
+                    MatchesReservedPrefix(Prefix) orelse
+                    lists:member(Prefix, ReservedParents))),
     if
         HasBadChars -> {error, mongooseim_http_route_invalid};
         not HasBinding -> {error, mongooseim_http_route_missing_device_id};
@@ -266,6 +275,14 @@ validate_notification_route([$/ | _] = Route) ->
     end;
 validate_notification_route(_) ->
     {error, mongooseim_http_route_invalid}.
+
+%% Parent path of a concrete reserved route ("/v1/tokens" -> "/v1", "/health" -> "").
+reserved_parent(Path) ->
+    Segs = string:split(tl(Path), "/", all),
+    case lists:droplast(Segs) of
+        [] -> "";
+        Parent -> lists:flatten(["/" | lists:join("/", Parent)])
+    end.
 
 %% @doc Validated MongooseIM AMQP consumer settings, or `disabled' when no queue is set.
 %% MongooseIM events carry user ids only, so a queue needs `TOKEN_STORE=postgres':
@@ -292,7 +309,8 @@ mongooseim_amqp_config() ->
                         queue => Queue,
                         exchanges => get(mongooseim_amqp_exchanges),
                         exchange_type => ExType,
-                        routing_keys => get(mongooseim_amqp_routing_keys)
+                        routing_keys => get(mongooseim_amqp_routing_keys),
+                        include_summary => get(mongooseim_amqp_include_summary) =:= true
                     }}
             end
     end.

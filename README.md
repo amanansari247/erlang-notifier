@@ -81,11 +81,11 @@ For detailed instructions on obtaining and validating every prerequisite, see [d
 
 ## Configuration Overview
 
-`erlang_notifier` reads all 52 settings from OS environment variables at boot via `notifier_config:load/0`, falling back to `sys.config` (`application:get_env/3`) and built-in defaults. Configuration changes require an application restart.
+`erlang_notifier` reads all 53 settings from OS environment variables at boot via `notifier_config:load/0`, falling back to `sys.config` (`application:get_env/3`) and built-in defaults. Configuration changes require an application restart.
 
 - **Key feature flags**: `API_ENABLED` (default `true`), `AMQP_ENABLED` (default `false`), `XMPP_COMPONENT_ENABLED` (default `false`).
 - **Token store mode**: `TOKEN_STORE=none` (default, stateless) or `TOKEN_STORE=postgres` (runs migrations on boot and enables `/v1/tokens` and `user_id` lookup).
-- **Full reference**: See [docs/configuration.md](docs/configuration.md) for all 52 environment variables and ready-to-use deployment profiles.
+- **Full reference**: See [docs/configuration.md](docs/configuration.md) for all 53 environment variables and ready-to-use deployment profiles.
 
 ## Basic Notification Example
 
@@ -110,7 +110,7 @@ Expected response (`200 OK`):
 ## Detailed Documentation
 
 - [Setup, Prerequisites & Preflight Validation](docs/setup-and-prerequisites.md) — Required inputs, preflight commands, fresh installation, OTP example, and Docker.
-- [Configuration Reference](docs/configuration.md) — All 52 environment variables, precedence rules, shell quoting, and deployment profiles.
+- [Configuration Reference](docs/configuration.md) — All 53 environment variables, precedence rules, shell quoting, and deployment profiles.
 - [Architecture & Internals](docs/architecture.md) — Supervision tree, boot sequence, event normalization, worker pools, and retry semantics.
 - [REST API Reference](docs/rest-api.md) — All HTTP endpoints, schemas, status codes, auth rules, and `curl` examples.
 - [Providers, PostgreSQL & Generic RabbitMQ](docs/providers-and-storage.md) — FCM setup, APNs VoIP setup, PostgreSQL migrations/pooling, and generic AMQP.

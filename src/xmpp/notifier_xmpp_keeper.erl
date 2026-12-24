@@ -40,6 +40,7 @@
     max :: pos_integer(),
     stable :: non_neg_integer(),
     started_at :: integer() | undefined,
+    tick :: reference() | undefined,
     restarts = 0 :: non_neg_integer()
 }).
 
@@ -120,8 +121,17 @@ handle_info({'EXIT', Pid, Reason}, #st{pid = Pid} = S) ->
         end,
     ?LOG_ERROR(#{what => xmpp_component_exited, reason => reason_tag(Reason), restart_in_ms => S1#st.delay}),
     notifier_metrics:xmpp_connected(false),
-    notifier_metrics:xmpp_inflight(0),
+    %% Workers are siblings of the component and outlive it: the gauge is
+    %% their live count, not 0. The next component refreshes it on start.
+    notifier_metrics:xmpp_inflight(live_workers()),
     {noreply, schedule(S1#st{pid = undefined})};
+%% No component is running, so nobody else lowers the gauge as the surviving
+%% workers finish. Runs only while waiting to restart.
+handle_info(inflight_tick, #st{pid = undefined, cfg = Cfg} = S) ->
+    notifier_metrics:xmpp_inflight(live_workers()),
+    {noreply, S#st{tick = erlang:send_after(refresh_ms(Cfg), self(), inflight_tick)}};
+handle_info(inflight_tick, S) ->
+    {noreply, S#st{tick = undefined}};
 handle_info(restart, #st{pid = undefined} = S) ->
     {noreply, start_child(S#st{timer = undefined})};
 handle_info(_Other, S) ->
@@ -161,7 +171,22 @@ start_child(#st{start = Start, cfg = Cfg} = S) ->
 schedule(#st{delay = D, max = Max, restarts = N} = S) ->
     notifier_metrics:xmpp_restart(),
     TRef = erlang:send_after(D, self(), restart),
-    S#st{timer = TRef, delay = min(D * 2, Max), restarts = N + 1}.
+    S#st{timer = TRef, tick = ensure_tick(S), delay = min(D * 2, Max), restarts = N + 1}.
+
+ensure_tick(#st{tick = undefined, cfg = Cfg}) ->
+    erlang:send_after(refresh_ms(Cfg), self(), inflight_tick);
+ensure_tick(#st{tick = Tick}) ->
+    Tick.
+
+refresh_ms(Cfg) ->
+    maps:get(inflight_refresh_ms, Cfg, 1000).
+
+live_workers() ->
+    try
+        proplists:get_value(active, supervisor:count_children(notifier_xmpp_workers), 0)
+    catch
+        _:_ -> 0
+    end.
 
 reason_tag(R) when is_atom(R) -> R;
 reason_tag({error, R}) -> reason_tag(R);

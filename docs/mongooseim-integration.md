@@ -171,9 +171,19 @@ export MONGOOSEIM_AMQP_QUEUE=mongooseim.events
 export MONGOOSEIM_AMQP_EXCHANGES=chat_msg,groupchat_msg
 export MONGOOSEIM_AMQP_EXCHANGE_TYPE=topic
 export MONGOOSEIM_AMQP_ROUTING_KEYS='#.chat_msg_recv,#.groupchat_msg_recv'
+export MONGOOSEIM_AMQP_INCLUDE_SUMMARY=false   # default; see Privacy below
 export FCM_SERVICE_ACCOUNT_JSON=/path/to/secrets/service-account.json
 ```
 > **Shell quoting:** Always single-quote `'#.chat_msg_recv,#.groupchat_msg_recv'` in shell exports so `#` is not treated as a comment.
+
+### Privacy: message content in pushes
+`MONGOOSEIM_AMQP_INCLUDE_SUMMARY` (default `false`) controls whether message content reaches FCM. With `false`, the whole FCM payload, including `data`, has no sender or body, for both `chat_msg` and `groupchat_msg` events. Set it to `true` only if you accept message text passing through the push provider.
+
+### Delivery, retries and consumer restarts
+- Each subscription uses a unique consumer tag. An ack, retry or requeue that belongs to an older subscription (for example after a reconnect) is dropped, never applied to the new channel.
+- Only failures to submit a delivery (token store or worker pool unavailable) are requeued, after a short delay so the broker does not redeliver in a tight loop. Other failures (malformed events, unknown users) are rejected without requeue.
+- If a subscribe fails, the channel is closed and unlinked before the retry, so failed attempts do not leak channels.
+- Do not enable the HTTP and RabbitMQ integrations together for the same events: there is no deduplication, so users get duplicate notifications.
 
 ### PostgreSQL Token Registration & Notification Test (No XMPP Push IQ Needed)
 Register Bob's FCM token against his **lowercase bare JID** via `POST /v1/tokens`:

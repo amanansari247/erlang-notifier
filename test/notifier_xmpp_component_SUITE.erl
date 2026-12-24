@@ -50,11 +50,14 @@ all() ->
         late_reply_dropped_after_reconnect,
         component_crash_does_not_kill_worker,
         reconnect_backoff_doubles_and_caps,
-        keeper_restarts_component_with_backoff
+        keeper_restarts_component_with_backoff,
+        gauge_tracks_survivors_during_restart_backoff
     ].
 
 init_per_suite(Config) ->
     {ok, _} = application:ensure_all_started(crypto),
+    {ok, _} = application:ensure_all_started(prometheus),
+    ok = notifier_metrics:setup(),
     Config.
 
 end_per_suite(_Config) ->
@@ -324,11 +327,13 @@ late_reply_dropped_after_reconnect(Config) ->
     ?assertMatch(#{inflight := 0}, notifier_xmpp_component:info()).
 
 component_crash_does_not_kill_worker(Config) ->
-    start(Config),
+    start(Config, #{max_inflight => 2, inflight_refresh_ms => 50}),
     S1 = handshake(Config),
     send(S1, publish(<<"x1">>, <<"block-x1">>)),
     W = await_fcm(<<"block-x1">>),
     MRef = erlang:monitor(process, W),
+    ?assertMatch(#{inflight := 1}, notifier_xmpp_component:info()),
+    ?assertEqual(ok, wait_until(fun() -> gauge() =:= 1 end)),
     C0 = whereis(notifier_xmpp_component),
     exit(C0, kill),
     expect_closed(S1),
@@ -338,16 +343,52 @@ component_crash_does_not_kill_worker(Config) ->
     ?assertNotEqual(C0, C1),
     ?assert(is_process_alive(W)),
     ?assertMatch(#{restarts := 1, state := running}, notifier_xmpp_keeper:info()),
+    %% The new process does not forget the survivor: it still counts, in
+    %% info/0 and in the gauge (the keeper sets it to the live count).
+    ?assertMatch(#{inflight := 1}, notifier_xmpp_component:info()),
+    ?assertEqual(ok, wait_until(fun() -> gauge() =:= 1 end)),
+    %% Capacity: one free slot only, the survivor holds the other.
+    send(S2, publish(<<"x2">>, <<"block-x2">>)),
+    W2 = await_fcm(<<"block-x2">>),
+    ?assertMatch(#{inflight := 2}, notifier_xmpp_component:info()),
+    send(S2, publish(<<"x3">>, <<"ok-x3">>)),
+    expect(S2, err(<<"x3">>, <<"wait">>, <<"resource-constraint">>)),
+    ?assertNot(meck:called(notifier_fcm, send, ['_', #{token => <<"ok-x3">>}])),
+    ?assertMatch(#{inflight := 2}, notifier_xmpp_component:info()),
+    ?assertEqual(ok, wait_until(fun() -> gauge() =:= 2 end)),
+    %% The survivor finishes: its result goes nowhere (not onto the new
+    %% stream), the slot is freed and the gauge follows.
     W ! {release, ok},
     await_bookkeeping(mark_success, W, <<"block-x1">>),
     receive
         {'DOWN', MRef, process, W, normal} -> ok
     after ?T -> ct:fail(worker_did_not_finish)
     end,
-    %% Its result goes nowhere: not onto the new component's stream.
-    sync(S2),
+    ?assertEqual(ok, wait_until(fun() -> gauge() =:= 1 end)),
+    ?assertMatch(#{inflight := 1}, notifier_xmpp_component:info()),
+    W2 ! {release, ok},
+    expect(S2, result(<<"x2">>)),
+    ?assertEqual(ok, wait_until(fun() -> gauge() =:= 0 end)),
     ?assertEqual(C1, whereis(notifier_xmpp_component)),
-    ?assertMatch(#{inflight := 0}, notifier_xmpp_component:info()).
+    ?assertMatch(#{inflight := 0}, notifier_xmpp_component:info()),
+    assert_capacity(S2, 2).
+
+gauge() ->
+    prometheus_gauge:value(notifier_xmpp_inflight).
+
+wait_until(Fun) ->
+    wait_until(Fun, 100).
+
+wait_until(_Fun, 0) ->
+    timeout;
+wait_until(Fun, N) ->
+    case Fun() of
+        true ->
+            ok;
+        _ ->
+            timer:sleep(50),
+            wait_until(Fun, N - 1)
+    end.
 
 reconnect_backoff_doubles_and_caps(Config) ->
     %% Delays 100, 200, 400, 400 ms, each with +/-20% jitter.
@@ -389,6 +430,35 @@ keeper_restarts_component_with_backoff(Config) ->
     %% The rest of the tree is untouched.
     ?assert(is_pid(whereis(notifier_xmpp_sup))),
     ?assert(is_pid(whereis(notifier_xmpp_workers))).
+
+gauge_tracks_survivors_during_restart_backoff(Config) ->
+    %% Long backoff: the component stays down while the survivor finishes,
+    %% so the keeper alone must bring the gauge down to the real count.
+    start(Config, #{
+        max_inflight => 2,
+        inflight_refresh_ms => 50,
+        restart_min_ms => 1500,
+        restart_max_ms => 1500
+    }),
+    S1 = handshake(Config),
+    send(S1, publish(<<"g1">>, <<"block-g1">>)),
+    W = await_fcm(<<"block-g1">>),
+    ?assertEqual(ok, wait_until(fun() -> gauge() =:= 1 end)),
+    exit(whereis(notifier_xmpp_component), kill),
+    expect_closed(S1),
+    %% Down, survivor still running: gauge is its count, not 0.
+    ?assertEqual(undefined, whereis(notifier_xmpp_component)),
+    ?assertEqual(ok, wait_until(fun() -> gauge() =:= 1 end)),
+    W ! {release, ok},
+    await_bookkeeping(mark_success, W, <<"block-g1">>),
+    %% Survivor done before the restart: gauge reaches 0 while still down.
+    ?assertEqual(ok, wait_until(fun() -> gauge() =:= 0 end)),
+    ?assertEqual(undefined, whereis(notifier_xmpp_component)),
+    %% The new component starts with full capacity.
+    S2 = handshake(Config),
+    ?assertMatch(#{inflight := 0}, notifier_xmpp_component:info()),
+    ?assertEqual(0, gauge()),
+    assert_capacity(S2, 2).
 
 %% -------------------------------------------------------------------
 %% Helpers: the component

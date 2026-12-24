@@ -31,6 +31,9 @@ all() ->
         token_endpoints_need_store,
         token_endpoints_validate_input,
         amqp_body_ack_and_reject,
+        token_db_failures_are_sanitized,
+        token_store_failure_is_not_no_targets,
+        long_unicode_unknown_key_is_400,
         mongooseim_http_fcm_alert_and_data,
         mongooseim_http_errors_and_apns_501,
         metrics_exposed
@@ -330,6 +333,109 @@ amqp_body_ack_and_reject(_) ->
     ?assertEqual(reject, notifier_amqp_consumer:handle_body(<<"{\"type\":\"data\"}">>)),
     %% A valid event with no deliverable device is consumed, not dead-lettered.
     ?assertEqual(ack, notifier_amqp_consumer:handle_body(<<"{\"type\":\"data\",\"user_id\":\"x\"}">>)).
+
+%% SQL query boundary: every way the query can fail or answer oddly is an
+%% {error, Kind} with a short kind, never a row, token or raw driver term, in
+%% the return value or in the logs. A real answer, including an empty one, is {ok, _}.
+token_db_failures_are_sanitized(_) ->
+    Secret = <<"SECRET-TOKEN-abc123">>,
+    ets:new(db_logs, [named_table, public, bag]),
+    ok = logger:add_handler(db_log_cap, ?MODULE, #{}),
+    meck:new(rdbms, [non_strict]),
+    Lookup = fun(Fun) ->
+        meck:expect(rdbms, sql_query, Fun),
+        notifier_token_db:lookup(<<"u1">>, [fcm])
+    end,
+    try
+        Failures = [
+            {fun(_, _) -> {error, {pgsql_error, Secret}} end, pgsql_error},
+            {fun(_, _) -> {error, Secret} end, unknown},
+            {fun(_, _) -> exit({timeout, {gen_server, call, [pool, {sql, Secret}]}}) end, {exit, timeout}},
+            {fun(_, _) -> error({badarg, Secret}) end, {error, badarg}},
+            {fun(_, _) -> {updated, 1} end, unexpected_result},
+            {fun(_, _) -> {weird, Secret} end, unexpected_result},
+            {fun(_, _) -> {selected, Secret} end, unexpected_result},
+            {
+                fun(_, _) -> {selected, [{Secret, <<"no_such_provider_zz">>, <<"x">>, null}]} end,
+                malformed_rows
+            }
+        ],
+        [?assertEqual({error, Kind}, Lookup(Fun)) || {Fun, Kind} <- Failures],
+        ?assertEqual({ok, []}, Lookup(fun(_, _) -> {selected, []} end)),
+        ?assertMatch(
+            {ok, [#{token := <<"t1">>, provider := fcm}]},
+            Lookup(fun(_, _) -> {selected, [{<<"t1">>, <<"fcm">>, <<"android">>, null}]} end)
+        ),
+        Events = [E || {_, E} <- ets:tab2list(db_logs)],
+        ?assert(
+            lists:any(
+                fun
+                    (#{msg := {report, #{what := token_lookup_failed}}}) -> true;
+                    (_) -> false
+                end,
+                Events
+            )
+        ),
+        ?assertEqual(nomatch, binary:match(iolist_to_binary(io_lib:format("~w", [Events])), Secret))
+    after
+        logger:remove_handler(db_log_cap),
+        meck:unload(rdbms),
+        ets:delete(db_logs)
+    end.
+
+%% logger handler callback for token_db_failures_are_sanitized.
+log(Event, _Config) ->
+    try
+        ets:insert(db_logs, {log, Event})
+    catch
+        error:badarg -> ok
+    end,
+    ok.
+
+%% PostgreSQL failing is 503 / retry; a user with no tokens is 404 / ack.
+token_store_failure_is_not_no_targets(_) ->
+    mock_fcm(fun(_) -> {200, <<"{}">>} end),
+    meck:new(notifier_token_store, [passthrough]),
+    meck:expect(notifier_token_store, enabled, fun() -> true end),
+    Event = #{<<"type">> => <<"data">>, <<"user_id">> => <<"u1">>},
+    Body = jsx:encode(Event),
+    try
+        meck:expect(notifier_token_store, lookup, fun(_, _) -> {error, db_down} end),
+        {503, #{<<"error">> := <<"token_store_unavailable">>}} = post_event(Event, false),
+        {503, #{<<"error">> := <<"token_store_unavailable">>}} = post_event(Event, true),
+        ?assertEqual({retry, token_store_unavailable}, notifier_amqp_consumer:handle_body(Body)),
+        ?assertEqual([], ets:lookup(calls, fcm)),
+        meck:expect(notifier_token_store, lookup, fun(_, _) -> {ok, []} end),
+        {404, #{<<"error">> := <<"no_targets">>}} = post_event(Event, true),
+        ?assertEqual(ack, notifier_amqp_consumer:handle_body(Body)),
+        ?assertEqual([], ets:lookup(calls, fcm))
+    after
+        meck:unload(notifier_token_store)
+    end.
+
+%% Unknown-field validation must answer 400 for long multi-byte keys, and send nothing.
+long_unicode_unknown_key_is_400(_) ->
+    mock_fcm(fun(_) -> {200, <<"{}">>} end),
+    LongKey = unicode:characters_to_binary(lists:duplicate(100, 16#00E9)),
+    ?assert(byte_size(LongKey) > 64),
+    {400, #{<<"error">> := _}} =
+        post_event(
+            #{
+                <<"type">> => <<"data">>,
+                <<"tokens">> => [#{<<"token">> => <<"t1">>}],
+                LongKey => <<"x">>
+            },
+            false
+        ),
+    ?assertEqual([], ets:lookup(calls, fcm)),
+    {400, #{<<"error">> := _}} =
+        request(
+            post,
+            "/v3/notification/tok-1",
+            #{<<"service">> => <<"fcm">>, <<"data">> => #{}, LongKey => 1},
+            auth()
+        ),
+    ?assertEqual([], ets:lookup(calls, fcm)).
 
 mongooseim_http_fcm_alert_and_data(_) ->
     mock_fcm(fun(_Token) -> {200, <<"{\"name\":\"projects/test-project/messages/mim-1\"}">>} end),
