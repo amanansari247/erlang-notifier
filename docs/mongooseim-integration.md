@@ -1,8 +1,8 @@
-# Native MongooseIM 5.1.0 Integration
+# Native MongooseIM 6.13.0 Integration
 
-`erlang-notifier` supports **unmodified, stock MongooseIM 5.1.0** through configuration alone using MongooseIM's built-in push and RabbitMQ modules. **No custom MongooseIM adapter, source modification, or patch is required.**
+`erlang-notifier` supports **unmodified, stock MongooseIM 6.13.0** through configuration alone using MongooseIM's built-in push and RabbitMQ modules. **No custom MongooseIM adapter, source modification, or patch is required.**
 
-Assume MongooseIM 5.1.0 is already installed and functioning. Two native integration paths are supported (use one or the other, not both for the same messages):
+Assume MongooseIM 6.13.0 is already installed and functioning. Two native integration paths are supported (use one or the other, not both for the same messages):
 1. **Native HTTP Push (`mod_push_service_mongoosepush`)**: MongooseIM sends XEP-0357 push requests to `POST /v3/notification/:device_id` on `erlang-notifier` (`API_ENABLED=true`). **Stateless**: does **not** require `TOKEN_STORE=postgres`; the device token is registered via XMPP `<enable xmlns='urn:xmpp:push:0' .../>`.
 2. **Native RabbitMQ Events (`mod_event_pusher_rabbit`)**: MongooseIM publishes chat/groupchat events to RabbitMQ topic exchanges, and `erlang-notifier` consumes `chat_msg_recv` / `groupchat_msg_recv`, resolves tokens from PostgreSQL (`TOKEN_STORE=postgres`), and dispatches pushes. **Stateful**: requires PostgreSQL token registration via `POST /v1/tokens` (no XMPP push IQ needed).
 
@@ -74,7 +74,7 @@ export AMQP_ENABLED=false
 export MONGOOSEIM_HTTP_ROUTE=/v3/notification/:device_id
 export FCM_SERVICE_ACCOUNT_JSON=/path/to/secrets/service-account.json
 ```
-- **Auth limitation**: Unmodified MongooseIM 5.1.0 cannot send custom `Authorization: Bearer` headers. Either leave `API_KEY` empty on an isolated private network / mTLS boundary, or inject `Authorization: Bearer <API_KEY>` at a reverse proxy.
+- **Auth limitation**: Unmodified MongooseIM 6.13.0 cannot send custom `Authorization: Bearer` headers. Either leave `API_KEY` empty on an isolated private network / mTLS boundary, or inject `Authorization: Bearer <API_KEY>` at a reverse proxy.
 - **Connectivity check** (from MongooseIM host): `curl -i http://<NOTIFIER_HOST>:<NOTIFIER_PORT>/health`
 
 ### XEP-0357 Push Registration & Notification Test

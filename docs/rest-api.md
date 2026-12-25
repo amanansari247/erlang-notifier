@@ -11,7 +11,7 @@ When `API_ENABLED=true` (default), `erlang-notifier` starts a Cowboy HTTP listen
   Checked via constant-time `crypto:hash_equals/2` (`notifier_api:authorize/1`). Missing or invalid headers return `401` (`{"error":"unauthorized","message":"missing or invalid API key"}`).
 - When `API_KEY` is empty (`""`), those endpoints accept unauthenticated requests.
 - `GET /health`, `GET /metrics`, and `/api-docs` are **always unauthenticated**.
-- **MongooseIM 5.1.0 limitation**: Stock MongooseIM `mod_push_service_mongoosepush` cannot send custom `Authorization: Bearer` headers. Either leave `API_KEY` empty on an isolated private network, or inject the header at a reverse proxy.
+- **MongooseIM 6.13.0 limitation**: Stock MongooseIM `mod_push_service_mongoosepush` cannot send custom `Authorization: Bearer` headers. Either leave `API_KEY` empty on an isolated private network, or inject the header at a reverse proxy.
 
 ## Accepted vs Delivered
 

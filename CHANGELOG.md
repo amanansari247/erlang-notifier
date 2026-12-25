@@ -22,11 +22,11 @@ uses [Semantic Versioning](https://semver.org/).
   `XMPP_COMPONENT_ENABLED=true` and configured through `XMPP_COMPONENT_*`; the configuration is
   validated at boot, the connection reconnects with backoff, the secret is redacted from logs,
   and `/health` reports `components.xmpp`.
-- **Native MongooseIM 5.1.0 HTTP integration**: `POST /v3/notification/:device_id` accepts
+- **Native MongooseIM 6.13.0 HTTP integration**: `POST /v3/notification/:device_id` accepts
   MongooseIM push-service requests (FCM; `service: "apns"` returns `501`). Provider outcomes map to
   MongooseIM status codes, so permanently dead tokens return `410`. The route is set with
   `MONGOOSEIM_HTTP_ROUTE`.
-- **Native MongooseIM 5.1.0 RabbitMQ integration**: a consumer for `mod_event_pusher_rabbit`
+- **Native MongooseIM 6.13.0 RabbitMQ integration**: a consumer for `mod_event_pusher_rabbit`
   messages, enabled by `MONGOOSEIM_AMQP_QUEUE` (with `AMQP_ENABLED=true`), with configurable
   `MONGOOSEIM_AMQP_EXCHANGES`, `MONGOOSEIM_AMQP_EXCHANGE_TYPE` and `MONGOOSEIM_AMQP_ROUTING_KEYS`.
   It requires `TOKEN_STORE=postgres`, because MongooseIM events carry user ids only.

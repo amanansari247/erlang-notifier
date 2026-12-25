@@ -1,13 +1,13 @@
 %%%----------------------------------------------------------------------
 %%% File    : notifier_mongooseim_amqp.erl
-%%% Purpose : MongooseIM 5.1.0 mod_event_pusher_rabbit AMQP consumer
+%%% Purpose : MongooseIM 6.13.0 mod_event_pusher_rabbit AMQP consumer
 %%%
 %%% Copyright 2026 Wingtrill
 %%% SPDX-License-Identifier: Apache-2.0
 %%%----------------------------------------------------------------------
 
 %%% @doc
-%%% Native MongooseIM 5.1.0 `mod_event_pusher_rabbit' AMQP consumer.
+%%% Native MongooseIM 6.13.0 `mod_event_pusher_rabbit' AMQP consumer.
 %%%
 %%% Reuses the shared {@link notifier_amqp_conn} connection, opens its
 %%% own channel, declares the configured durable queue

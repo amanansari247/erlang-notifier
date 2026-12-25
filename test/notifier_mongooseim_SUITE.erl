@@ -2,7 +2,7 @@
 
 -module(notifier_mongooseim_SUITE).
 -moduledoc """
-All native MongooseIM 5.1.0 integration tests, in one suite. MongooseIM
+All native MongooseIM 6.13.0 integration tests, in one suite. MongooseIM
 itself is never started: this suite plays the MongooseIM side of the two
 native contracts the notifier implements.
 

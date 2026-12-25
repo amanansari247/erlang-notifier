@@ -90,13 +90,13 @@
 | `APNS_USE_SANDBOX` | Use `api.sandbox.push.apple.com` instead of `api.push.apple.com` | `bool` | `true`, `false` | `false` | Optional (`true` for Xcode debug builds) | Wrong environment causes APNs `400 BadDeviceToken`. |
 | `APNS_POOL_SIZE` | `notifier_apns_pool` worker count | `int` | Positive integer | `20` | Optional | Controls max concurrent outbound APNs HTTP/2 requests. |
 
-### Native MongooseIM 5.1.0 Integration
+### Native MongooseIM 6.13.0 Integration
 
 | Variable | Purpose | Type | Accepted Values | Default | Mandatory / Conditional | Validation & Failure Effect |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | `MONGOOSEIM_HTTP_ROUTE` | Cowboy route for unified notification HTTP push (derives both `<prefix>` and `<prefix>/:device_id`) | `str` | Path starting with `/`, ending with `/:device_id` | `/v3/notification/:device_id` | Optional (used when `API_ENABLED=true`) | Must not conflict with reserved routes (`/v1/tokens`, `/health`, `/metrics`, `/api-docs`, or legacy `/v1/events`). A route whose prefix is the parent of a reserved route is also rejected: `/v1/:device_id` would shadow `/v1/tokens`. Invalid route crashes boot. |
 | `MONGOOSEIM_AMQP_QUEUE` | Queue name for `mod_event_pusher_rabbit` consumer | `bin` | Non-empty queue name, or empty to disable | `""` | Mandatory (non-empty) for MongooseIM RabbitMQ | Must differ from `AMQP_QUEUE` (`mongooseim_amqp_queue_conflict` crashes boot). Requires `TOKEN_STORE=postgres` when `AMQP_ENABLED=true` (`mongooseim_amqp_requires_token_store` fails boot). |
-| `MONGOOSEIM_AMQP_EXCHANGES` | Comma-separated MongooseIM exchanges to declare/bind | `bin_list` | Exchange names | `chat_msg,groupchat_msg` | Optional (when `MONGOOSEIM_AMQP_QUEUE` is set) | Declared with `durable=false` to match MongooseIM 5.1.0 `mongoose_amqp.erl`. |
+| `MONGOOSEIM_AMQP_EXCHANGES` | Comma-separated MongooseIM exchanges to declare/bind | `bin_list` | Exchange names | `chat_msg,groupchat_msg` | Optional (when `MONGOOSEIM_AMQP_QUEUE` is set) | Declared with `durable=false` to match MongooseIM 6.13.0 `mongoose_amqp.erl`. |
 | `MONGOOSEIM_AMQP_EXCHANGE_TYPE` | Exchange type for MongooseIM exchanges | `bin` | `topic`, `direct`, `fanout`, `headers` | `topic` | Optional | Non-empty string required when MongooseIM AMQP is enabled. |
 | `MONGOOSEIM_AMQP_ROUTING_KEYS` | Comma-separated routing keys bound to `MONGOOSEIM_AMQP_QUEUE` | `bin_list` | Routing key patterns | `#.chat_msg_recv,#.groupchat_msg_recv` | Optional | Quote `#` in shell exports! |
 | `MONGOOSEIM_AMQP_INCLUDE_SUMMARY` | Include message content (sender, body, and any summary fields in `data`) in the FCM payload built from MongooseIM RabbitMQ events | `bool` | `true`, `false` | `false` | Optional | Privacy trade-off: with `false` the whole FCM payload, including `data`, carries no message content. Applies to both `chat_msg` and `groupchat_msg` events. |
@@ -162,7 +162,7 @@ FCM_SERVICE_ACCOUNT_JSON=/absolute/path/to/secrets/service-account.json
 FCM_PROJECT_ID=your-firebase-project-id
 ```
 
-### Profile C: Native MongooseIM 5.1.0 HTTP Integration (Isolated LAN / Behind Proxy)
+### Profile C: Native MongooseIM 6.13.0 HTTP Integration (Isolated LAN / Behind Proxy)
 ```dotenv
 API_ENABLED=true
 HTTP_PORT=8081
@@ -174,9 +174,9 @@ MONGOOSEIM_HTTP_ROUTE=/v3/notification/:device_id
 FCM_SERVICE_ACCOUNT_JSON=/absolute/path/to/secrets/service-account.json
 FCM_PROJECT_ID=your-firebase-project-id
 ```
-Note: `API_KEY` is empty here because stock MongooseIM 5.1.0 cannot send `Authorization: Bearer`. Use an isolated network/mTLS or inject `Authorization: Bearer` at a reverse proxy.
+Note: `API_KEY` is empty here because stock MongooseIM 6.13.0 cannot send `Authorization: Bearer`. Use an isolated network/mTLS or inject `Authorization: Bearer` at a reverse proxy.
 
-### Profile D: Native MongooseIM 5.1.0 RabbitMQ Integration
+### Profile D: Native MongooseIM 6.13.0 RabbitMQ Integration
 ```dotenv
 API_ENABLED=true
 HTTP_PORT=8081

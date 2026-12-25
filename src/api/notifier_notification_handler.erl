@@ -14,7 +14,7 @@
 %%% (`POST /v3/notification/:device_id', configured via
 %%% `MONGOOSEIM_HTTP_ROUTE') on the shared Cowboy listener.
 %%%
-%%% Normalizes MongooseIM 5.1.0 `mod_push_service_mongoosepush' payloads
+%%% Normalizes MongooseIM 6.13.0 `mod_push_service_mongoosepush' payloads
 %%% and extended application payloads through one shared validation flow,
 %%% then passes the normalized event to {@link notifier_event:parse/1} and
 %%% {@link notifier_dispatch}.
@@ -196,7 +196,7 @@ trails() ->
         post => #{
             tags => [<<"Notifications">>],
             description =>
-                <<"Send a synchronous push notification to a single device token (compatible with MongooseIM 5.1.0 mod_push_service_mongoosepush v3).">>,
+                <<"Send a synchronous push notification to a single device token (compatible with MongooseIM 6.13.0 mod_push_service_mongoosepush v3).">>,
             parameters => [
                 #{
                     name => device_id,

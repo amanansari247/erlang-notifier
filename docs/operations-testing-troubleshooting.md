@@ -30,6 +30,7 @@ Run all commands from the repository root (`Makefile` targets):
 | :--- | :--- | :--- |
 | **Code & automated suites** | **Verified (with local PG & RabbitMQ)** | `fmt-check`, `compile`, `xref`, `dialyzer`, `eunit` (205/205), and `ct` (53/53, including all 10 PostgreSQL and RabbitMQ cases in `notifier_integration_SUITE` against local services; push providers mocked at HTTP seam) pass. |
 | **Stock MongooseIM 5.1.0 (no source patch)** | **Manually verified** | Tested on Ubuntu with `erlang-notifier` on macOS (`examples/otp_app`). |
+| **Stock MongooseIM 6.13.0 (no source patch)** | **Configured for 6.13.0** | Docs and config updated for MongooseIM 6.13.0; live E2E against 6.13.0 not yet manually verified. |
 | **Native MongooseIM HTTP (`POST /v3/notification/:device_id`)** | **Manually verified** | Tested with Psi+ XEP-0357 registration and actual Android FCM delivery. |
 | **Native MongooseIM RabbitMQ (`mod_event_pusher_rabbit`)** | **Manually verified** | Tested cross-machine with PostgreSQL token lookup (`POST /v1/tokens`) and actual Android FCM delivery. |
 | **Cross-machine RabbitMQ LAN listener** | **Manually verified** | Verified with foreground `rabbitmq-server` after removing `NODE_IP_ADDRESS=127.0.0.1` and binding LAN IP. |
@@ -88,4 +89,4 @@ Run all commands from the repository root (`Makefile` targets):
 ### FCM Delivery Errors
 - **`404 UNREGISTERED`**: Device token expired or app uninstalled. Obtain a fresh FCM token from the device.
 - **`403 SENDER_ID_MISMATCH`**: `FCM_PROJECT_ID` / `service-account.json` does not match the Firebase project compiled into the mobile app.
-- **`401` on `/v3/notification/:device_id`**: `API_KEY` is set on `erlang-notifier` while stock MongooseIM 5.1.0 cannot send `Authorization: Bearer`. Clear `API_KEY` on an isolated LAN or inject the header at a reverse proxy.
+- **`401` on `/v3/notification/:device_id`**: `API_KEY` is set on `erlang-notifier` while stock MongooseIM 6.13.0 cannot send `Authorization: Bearer`. Clear `API_KEY` on an isolated LAN or inject the header at a reverse proxy.

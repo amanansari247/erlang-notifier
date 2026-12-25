@@ -47,7 +47,7 @@ Do **not** start configuring services until you have collected the inputs requir
 - **Missing/Invalid Impact**: If RabbitMQ is down at boot, `erlang-notifier` still starts and `notifier_amqp_conn` retries with exponential backoff (`/health` shows `"amqp":"disconnected"`).
 
 ### 6. XMPP Server Requirements (Assumed Already Installed & Functioning)
-- **MongooseIM 5.1.0**: Stock server with `mod_push_service_mongoosepush` (HTTP) or `mod_event_pusher_rabbit` (RabbitMQ), XMPP domain, client accounts, and admin/SSH access to merge `mongooseim.toml`.
+- **MongooseIM 6.13.0**: Stock server with `mod_push_service_mongoosepush` (HTTP) or `mod_event_pusher_rabbit` (RabbitMQ), XMPP domain, client accounts, and admin/SSH access to merge `mongooseim.toml`.
 - **ejabberd**: Server with `ejabberd_service` external component listener (`5275`), `mod_push`, component domain, and shared secret.
 
 ---
