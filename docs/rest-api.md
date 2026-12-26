@@ -11,7 +11,7 @@ When `API_ENABLED=true` (default), `erlang-notifier` starts a Cowboy HTTP listen
   Checked via constant-time `crypto:hash_equals/2` (`notifier_api:authorize/1`). Missing or invalid headers return `401` (`{"error":"unauthorized","message":"missing or invalid API key"}`).
 - When `API_KEY` is empty (`""`), those endpoints accept unauthenticated requests.
 - `GET /health`, `GET /metrics`, and `/api-docs` are **always unauthenticated**.
-- **MongooseIM 6.13.0 limitation**: Stock MongooseIM `mod_push_service_mongoosepush` cannot send custom `Authorization: Bearer` headers. Either leave `API_KEY` empty on an isolated private network, or inject the header at a reverse proxy.
+- **MongooseIM 6.6.0 limitation**: Stock MongooseIM `mod_push_service_mongoosepush` cannot send custom `Authorization: Bearer` headers. Either leave `API_KEY` empty on an isolated private network, or inject the header at a reverse proxy.
 
 ## Accepted vs Delivered
 
@@ -79,7 +79,7 @@ curl -i -X POST 'http://localhost:8080/v3/notification?sync=true' \
 
 **Alert example**:
 ```bash
-curl -i -X POST 'http://localhost:8081/v3/notification/YOUR_FCM_TOKEN' \
+curl -i -X POST 'http://localhost:8080/v3/notification/YOUR_FCM_TOKEN' \
   -H 'Content-Type: application/json' \
   -d '{
     "service": "fcm",
@@ -106,7 +106,7 @@ Requires `TOKEN_STORE=postgres` (returns `503 token_store_disabled` when `none`)
 - Required: `user_id` (string), `token` (string).
 - Optional: `provider` (`"fcm"` default | `"apns_voip"`), `platform` (`"android"` | `"ios"` | `"web"` | `"unknown"`), `device_id` (string; replaces older tokens for the same `(user_id, device_id, provider)`), `app_version` (string), `voip_token` (string; registers a second `apns_voip` row alongside).
 ```bash
-curl -i -X POST http://localhost:8081/v1/tokens \
+curl -i -X POST http://localhost:8080/v1/tokens \
   -H 'Content-Type: application/json' \
   -d '{
     "user_id": "bob@localhost",
@@ -119,7 +119,7 @@ curl -i -X POST http://localhost:8081/v1/tokens \
 
 **Unregister (`DELETE /v1/tokens`)**:
 ```bash
-curl -i -X DELETE http://localhost:8081/v1/tokens \
+curl -i -X DELETE http://localhost:8080/v1/tokens \
   -H 'Content-Type: application/json' \
   -d '{"user_id": "bob@localhost", "token": "YOUR_FCM_TOKEN"}'
 ```

@@ -18,10 +18,10 @@ Read README.md and docs/ai-agent-setup.md. Set up erlang-notifier for <INTEGRATI
 4. **Identify Missing Human Inputs & Ask Up Front**:
    - List every missing mandatory input, why it is needed, where to obtain it, which step is blocked, and what independent steps (like compiling) can proceed.
    - **Human-only inputs** include: Firebase `service-account.json`, real device registration tokens, Apple `.p8` key + Key ID + Team ID + Bundle ID, remote SSH/admin access, and physical device delivery confirmation.
-5. **Configure Safely**:
-   - **Back up** any existing config file (`mongooseim.toml`, `rabbitmq.conf`, `.env`, `sys.config`) before modifying it.
-   - Remember `.env` is **not** auto-loaded in local shell: export variables or `set -a; source .env; set +a` before starting `rebar3 shell` or a release.
-   - Single-quote values containing `#` (e.g. `MONGOOSEIM_AMQP_ROUTING_KEYS='#.chat_msg_recv,#.groupchat_msg_recv'`).
+   5. **Configure Safely**:
+      - **Back up** any existing config file (`config/sys.local.config`, `mongooseim.toml`, `rabbitmq.conf`, `.env`) before modifying it.
+      - For local shell runs, copy `config/sys.config` to `config/sys.local.config`, edit the required tuples, and start with `rebar3 shell --config config/sys.local.config` (remember OS environment variables override `sys.config`, and `.env` is not auto-loaded outside Docker Compose).
+      - Single-quote values containing `#` (e.g. `MONGOOSEIM_AMQP_ROUTING_KEYS='#.chat_msg_recv,#.groupchat_msg_recv'`).
 6. **Start & Validate**:
    - Start services in dependency order (PostgreSQL / RabbitMQ -> `erlang-notifier` -> XMPP server if applicable).
    - Verify `GET /health` shows expected `configured` / `postgres` / `connected` states.

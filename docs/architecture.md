@@ -40,7 +40,7 @@
 
 Boot order is strictly sequenced so no ingress accepts traffic before its dependencies are ready:
 
-1. `notifier_config:load/0`: Loads all 53 settings from OS env > `sys.config` > defaults.
+1. `notifier_config:load/0`: Loads configuration settings from OS env > `sys.config` > defaults.
 2. Pre-flight config validation (fails boot immediately on invalid config):
    - `MONGOOSEIM_HTTP_ROUTE` (when `API_ENABLED=true`).
    - `MONGOOSEIM_AMQP_*` (when `AMQP_ENABLED=true`).
@@ -107,7 +107,7 @@ All ingresses normalize payloads via `notifier_event:parse/1` into a common `eve
 | Module | Responsibility |
 | :--- | :--- |
 | `erlang_notifier_app` | Boot sequencing, pre-flight config checks, Cowboy listener lifecycle |
-| `notifier_config` | Loads 53 settings (`OS env > sys.config > default`), validates XMPP & MongooseIM config |
+| `notifier_config` | Loads settings (`OS env > sys.config > default`), validates XMPP & MongooseIM config |
 | `notifier_event` | Parses and validates REST/AMQP payloads into `event()` |
 | `notifier_dispatch` | Resolves targets, deduplicates, runs async/sync dispatch, updates token store |
 | `notifier_pool` | Starts and routes work to `notifier_fcm_pool` and `notifier_apns_pool` |

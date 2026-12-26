@@ -28,14 +28,14 @@ Run all commands from the repository root (`Makefile` targets):
 
 | Area | Status | Notes |
 | :--- | :--- | :--- |
-| **Code & automated suites** | **Verified (with local PG & RabbitMQ)** | `fmt-check`, `compile`, `xref`, `dialyzer`, `eunit` (205/205), and `ct` (53/53, including all 10 PostgreSQL and RabbitMQ cases in `notifier_integration_SUITE` against local services; push providers mocked at HTTP seam) pass. |
+| **Code & automated suites** | **Verified (with local PG & RabbitMQ)** | `fmt-check`, `compile`, `xref`, `dialyzer`, `eunit` (178/178), and `ct` (97/97, including all PostgreSQL and RabbitMQ cases in `notifier_integration_SUITE` against local services; push providers mocked at HTTP seam) pass. |
 | **Stock MongooseIM 5.1.0 (no source patch)** | **Manually verified** | Tested on Ubuntu with `erlang-notifier` on macOS (`examples/otp_app`). |
-| **Stock MongooseIM 6.13.0 (no source patch)** | **Configured for 6.13.0** | Docs and config updated for MongooseIM 6.13.0; live E2E against 6.13.0 not yet manually verified. |
+| **Stock MongooseIM 6.6.0 (no source patch)** | **Configured for 6.6.0** | Docs and config updated for MongooseIM 6.6.0; live E2E against 6.6.0 not yet manually verified. |
 | **Native MongooseIM HTTP (`POST /v3/notification/:device_id`)** | **Manually verified** | Tested with Psi+ XEP-0357 registration and actual Android FCM delivery. |
 | **Native MongooseIM RabbitMQ (`mod_event_pusher_rabbit`)** | **Manually verified** | Tested cross-machine with PostgreSQL token lookup (`POST /v1/tokens`) and actual Android FCM delivery. |
 | **Cross-machine RabbitMQ LAN listener** | **Manually verified** | Verified with foreground `rabbitmq-server` after removing `NODE_IP_ADDRESS=127.0.0.1` and binding LAN IP. |
-| **APNs VoIP (`apns_voip`)** | Automated tests only | Live iOS PushKit device delivery **not** verified in recent testing. |
-| **ejabberd XMPP component (`XMPP_COMPONENT_ENABLED`)** | Automated tests only | Live ejabberd integration **not** verified in recent testing. |
+| **APNs VoIP (`apns_voip`)** | Automated tests only | Live iOS PushKit (`apns_voip`) device delivery **not** manually verified (distinct from iOS FCM delivery via FCM's APNs bridge). |
+| **ejabberd XMPP component (`XMPP_COMPONENT_ENABLED`)** | **Manually verified (FCM)** | Live ejabberd XEP-0114 / XEP-0357 FCM delivery manually verified by the user; replica/rolling-deploy behaviour and `apns_voip` over XMPP remain unverified/out of scope. |
 | **Simultaneous HTTP + RabbitMQ** | **Not supported (duplicates)** | No cross-integration deduplication; do not enable both for the same messages. |
 | **Production TLS / mTLS / reverse proxy** | **Not verified in recent run** | Recent E2E testing used an isolated trusted LAN (`http://<NOTIFIER_HOST>:<NOTIFIER_PORT>`). |
 | **RabbitMQ background service after listener edit** | **Not verified** | Foreground `rabbitmq-server` was verified; `brew services` restart after config edit was not. |
@@ -89,4 +89,4 @@ Run all commands from the repository root (`Makefile` targets):
 ### FCM Delivery Errors
 - **`404 UNREGISTERED`**: Device token expired or app uninstalled. Obtain a fresh FCM token from the device.
 - **`403 SENDER_ID_MISMATCH`**: `FCM_PROJECT_ID` / `service-account.json` does not match the Firebase project compiled into the mobile app.
-- **`401` on `/v3/notification/:device_id`**: `API_KEY` is set on `erlang-notifier` while stock MongooseIM 6.13.0 cannot send `Authorization: Bearer`. Clear `API_KEY` on an isolated LAN or inject the header at a reverse proxy.
+- **`401` on `/v3/notification/:device_id`**: `API_KEY` is set on `erlang-notifier` while stock MongooseIM 6.6.0 cannot send `Authorization: Bearer`. Clear `API_KEY` on an isolated LAN or inject the header at a reverse proxy.

@@ -47,7 +47,7 @@ Do **not** start configuring services until you have collected the inputs requir
 - **Missing/Invalid Impact**: If RabbitMQ is down at boot, `erlang-notifier` still starts and `notifier_amqp_conn` retries with exponential backoff (`/health` shows `"amqp":"disconnected"`).
 
 ### 6. XMPP Server Requirements (Assumed Already Installed & Functioning)
-- **MongooseIM 6.13.0**: Stock server with `mod_push_service_mongoosepush` (HTTP) or `mod_event_pusher_rabbit` (RabbitMQ), XMPP domain, client accounts, and admin/SSH access to merge `mongooseim.toml`.
+- **MongooseIM 6.6.0** (5.1.0 manually verified; 6.6.0 configured): Stock server with `mod_push_service_mongoosepush` (HTTP) or `mod_event_pusher_rabbit` (RabbitMQ), XMPP domain, client accounts, and admin/SSH access to merge `mongooseim.toml`.
 - **ejabberd**: Server with `ejabberd_service` external component listener (`5275`), `mod_push`, component domain, and shared secret.
 
 ---
@@ -143,7 +143,7 @@ nc -vz -w 5 <AMQP_HOST> 5672
 
 ### Path 1: Local Source Build (Direct FCM, Stateless)
 ```bash
-git clone <REPO_URL> && cd erlang-notifier
+git clone https://github.com/jaspreet-android/erlang-notifier.git && cd erlang-notifier
 rebar3 compile
 mkdir -p secrets
 # Place Firebase service account JSON at secrets/service-account.json (chmod 600)
@@ -157,37 +157,47 @@ rebar3 shell
 Verify health: `curl -i http://localhost:8080/health` (expect `200 OK` with `"fcm":"configured"`).
 
 ### Path 2: Docker Compose (`Dockerfile` + `docker-compose.yml`)
-`docker-compose.yml` runs `notifier` (built from `erlang:28` + `debian:bookworm-slim` as UID `10001`), `postgres:17` (`5432:5432`, `notifier`/`notifier`/`notifier`), and `rabbitmq:4-management` (`5672:5672`, `15672:15672`). It overrides `TOKEN_STORE=postgres`, `POSTGRES_HOST=postgres`, `AMQP_ENABLED=true`, and `AMQP_HOST=rabbitmq`, and mounts `./secrets:/run/secrets:ro`.
+`docker-compose.yml` runs `notifier` (built from `erlang:28` + `debian:trixie-slim` as UID `10001`), `postgres:17` (`5432:5432`, `notifier`/`notifier`/`notifier`), and `rabbitmq:4-management` (`5672:5672`, `15672:15672`). It overrides `TOKEN_STORE=postgres`, `POSTGRES_HOST=postgres`, `AMQP_ENABLED=true`, and `AMQP_HOST=rabbitmq`, and mounts `./secrets:/run/secrets:ro`.
 
-```bash
-cp .env.example .env
-mkdir -p secrets
-# Place service-account.json (and optional AuthKey.p8) in ./secrets/
-# Ensure UID 10001 inside the container can read mounted secrets:
-chmod 644 secrets/service-account.json
-```
-In `.env`, set container paths:
-```dotenv
-API_KEY=replace-with-strong-random-key
-FCM_SERVICE_ACCOUNT_JSON=/run/secrets/service-account.json
-FCM_PROJECT_ID=your-firebase-project-id
-```
-Start and verify:
-```bash
-docker compose up --build -d
-curl -i http://localhost:8080/health
-```
+1. Check Docker availability:
+   ```bash
+   docker --version && docker compose version
+   ```
+2. Prepare credentials and `.env`:
+   ```bash
+   test -f .env && echo "WARNING: .env already exists; back it up first!" || cp .env.example .env
+   mkdir -p secrets
+   # Place service-account.json (and optional AuthKey.p8) in ./secrets/
+   # Ensure UID 10001 inside the container can read mounted secrets:
+   chmod 644 secrets/service-account.json
+   ```
+3. In `.env`, set container paths:
+   ```dotenv
+   API_KEY=replace-with-strong-random-key
+   FCM_SERVICE_ACCOUNT_JSON=/run/secrets/service-account.json
+   FCM_PROJECT_ID=your-firebase-project-id
+   ```
+4. Start the full stack, or start only PostgreSQL and RabbitMQ when running `erlang-notifier` locally:
+   ```bash
+   # Full stack (notifier + postgres + rabbitmq)
+   docker compose up --build -d
+
+   # Or only PostgreSQL and RabbitMQ (when running notifier via rebar3 shell)
+   docker compose up -d postgres rabbitmq
+   ```
+5. Check running containers, logs, and health:
+   ```bash
+   docker compose ps
+   docker compose logs -f notifier
+   curl -i http://localhost:8080/health
+   ```
+6. Stop services safely without deleting persistent data (do not pass `-v`):
+   ```bash
+   docker compose down
+   ```
 
 ### Path 3: Embedding in an OTP App (`examples/otp_app`)
-By default, `examples/otp_app/rebar.config` points to `{erlang_notifier, "0.2.1"}` on Hex. To use the **current local repository implementation** instead:
-```bash
-cd examples/otp_app
-mkdir -p _checkouts
-ln -s ../../.. _checkouts/erlang_notifier
-cp config/sys.config.example config/sys.config
-# Edit config/sys.config or export env vars, then start:
-rebar3 shell
-```
+`examples/otp_app/rebar.config` declares `{erlang_notifier, "0.3.0"}` (not yet published on Hex) and defaults `http_port` to `8081` so it does not collide with a standalone gateway on `8080`. Follow [examples/otp_app/README.md](../examples/otp_app/README.md) for the complete `_checkouts/erlang_notifier` symlink and `sys.config` setup.
 
 ### Path 4: Production Release Build
 ```bash

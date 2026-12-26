@@ -305,6 +305,23 @@ that push afterwards, and its late result is discarded.
   `notifier_xmpp_stanzas_total{result}` and
   `notifier_xmpp_component_restarts_total`.
 
+## End-to-end verification with ejabberd (10-Step Setup Flow)
+
+1. **Prerequisites**:
+   - **XMPP server (Ubuntu/Linux)**: ejabberd running with `ejabberd_service` listener (port `5275`) and `mod_push: {}`.
+   - **Notifier host (Mac/Linux)**: Erlang/OTP 28+, Rebar3, `curl`, and TCP reachability to `<XMPP_SERVER_HOST>:5275`.
+2. **Required credentials and configuration**: Firebase `secrets/service-account.json`, `fcm_project_id`, shared component secret (`<component secret>`), component domain (`push.example.com`), and allowed sender domain (`<XMPP_DOMAIN>`).
+3. **Exact terminal commands**:
+   - On **XMPP server**: back up `/etc/ejabberd/ejabberd.yml` before merging the listener and `mod_push: {}`.
+   - On **notifier host**: `test -f config/sys.local.config || cp config/sys.config config/sys.local.config`
+4. **Exact configuration files and values**: Merge `ejabberd_service` + `mod_push: {}` into `/etc/ejabberd/ejabberd.yml` on the XMPP server; set `xmpp_component_enabled = true`, `xmpp_component_host`, `xmpp_component_port = 5275`, `xmpp_component_domain`, `xmpp_component_secret`, `xmpp_component_allowed_from`, `xmpp_component_include_summary = false`, `fcm_service_account_json`, and `fcm_project_id` in `config/sys.local.config` on the notifier host.
+5. **Service startup order**: Start/reload ejabberd first, then start `erlang-notifier` (`rebar3 shell --config config/sys.local.config`) and verify `curl -s http://localhost:8080/health` reports `"xmpp":"connected"` and `"fcm":"configured"`.
+6. **Token registration**: From an XMPP client logged into ejabberd, send the `<enable xmlns='urn:xmpp:push:0' .../>` IQ shown in *Client enablement and publish flow* above.
+7. **Test XMPP packet**: Disconnect the push-enabled client so it is offline, then send a chat `<message to='bob@<XMPP_DOMAIN>' type='chat'><body>Hello</body></message>` from another account.
+8. **Expected response**: `<iq type='result' id='push-1'/>` on registration; `<iq type='result' .../>` from `erlang-notifier` on the IQ publish.
+9. **Method to verify notification delivery**: Confirm the high-priority FCM data message (`xmpp_push=1`, `xmpp_node`, `xmpp_server`) arrives on the device and check `notifier_xmpp_stanzas_total{result="delivered"}` on `GET /metrics`.
+10. **Common failure symptoms and fixes**: See *Troubleshooting* below.
+
 ## Local testing
 
 Automated (no XMPP server needed; ejabberd is simulated):
